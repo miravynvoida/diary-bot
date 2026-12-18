@@ -152,6 +152,8 @@ async def apply_update(db: AsyncSession, target: User, payload: dict) -> User:
         await set_roles(db, target, cur)
     if "is_blocked" in payload and payload["is_blocked"] is not None:
         target.is_blocked = bool(payload["is_blocked"])
+    from app.core.login_gen import ensure_user_login
+    await ensure_user_login(db, target)
     return target
 
 

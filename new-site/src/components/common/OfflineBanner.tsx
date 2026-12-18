@@ -17,10 +17,11 @@ export const OfflineBanner: React.FC = () => {
     return subscribeOffline(setSt);
   }, []);
 
+  // Баннер только при подтверждённом офлайне или явной выдаче из кэша.
   if (st.online && !st.fromCache) return null;
 
   const label = !st.online
-    ? `офлайн · данные от ${formatCacheAge(st.cachedAt)}`
+    ? `нет связи · данные от ${formatCacheAge(st.cachedAt)}`
     : `кэш · от ${formatCacheAge(st.cachedAt)}`;
 
   return (

@@ -12,8 +12,12 @@ import {
   cacheKey,
   getApiCache,
   isCacheableGet,
+  isConfirmedOffline,
+  markReachable,
+  markUnreachable,
   putApiCache,
   setFromCache,
+  trustNavigatorOnline,
 } from '../utils/offlineCache';
 
 export type TelegramWebAppLike = RawWebApp;
@@ -184,11 +188,14 @@ export async function apiFetch<T>(path: string, opts: RequestOptions = {}): Prom
   }
 
   const method = opts.method || 'GET';
-  const offline = typeof navigator !== 'undefined' && !navigator.onLine;
+  // В Telegram/MAX WebView navigator.onLine часто false при живой сети —
+  // блокируем мутации только после подтверждённого сбоя fetch.
+  const offline =
+    isConfirmedOffline() ||
+    (trustNavigatorOnline() && typeof navigator !== 'undefined' && !navigator.onLine);
   const canCache = isCacheableGet(path, method);
   const key = cacheKey(path, opts.query);
 
-  // Мутации офлайн — сразу понятный отказ (оценки, рассылка и т.п.)
   if (offline && method !== 'GET') {
     throw new ApiError(
       0,
@@ -215,6 +222,8 @@ export async function apiFetch<T>(path: string, opts: RequestOptions = {}): Prom
     res = await fetch(url.toString(), { method, headers, body, signal: ctrl.signal });
   } catch (err) {
     logApi(method, path, 0, Math.round(performance.now() - startedAt));
+    const aborted = err instanceof DOMException && err.name === 'AbortError';
+    if (!aborted) markUnreachable();
     if (canCache) {
       const hit = await getApiCache<T>(key);
       if (hit) {
@@ -222,7 +231,6 @@ export async function apiFetch<T>(path: string, opts: RequestOptions = {}): Prom
         return hit.data;
       }
     }
-    const aborted = err instanceof DOMException && err.name === 'AbortError';
     throw new ApiError(
       0,
       aborted
@@ -259,9 +267,10 @@ export async function apiFetch<T>(path: string, opts: RequestOptions = {}): Prom
     throw new ApiError(res.status, message, code);
   }
 
+  markReachable();
   if (canCache) {
     void putApiCache(key, path, data);
-    if (navigator.onLine) setFromCache(null);
+    setFromCache(null);
   }
   return data as T;
 }

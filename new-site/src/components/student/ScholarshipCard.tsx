@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { GraduationCap } from 'lucide-react';
 import { fetchScholarship } from '../../api';
 import { useJournal } from '../../context/JournalContext';
 import type { ScholarshipInfo } from '../../types';
+import { scholarshipFromGrades } from '../../utils/scholarship';
 
 const STEPS = [
   { level: 0, short: 'Нет' },
@@ -18,28 +19,34 @@ const TONE: Record<number, string> = {
   3: 'text-amber-300',
 };
 
-/** Уровень стипендии, который сервер считает по оценкам (0 — нет, 1 — «4», 2 — «4» и «5», 3 — только «5»). */
+/** Уровень стипендии: сразу из локальных оценок, API уточняет при ответе. */
 export const ScholarshipCard: React.FC = () => {
-  const { features, grades, currentUser, visibilitySettings } = useJournal();
-  const [info, setInfo] = useState<ScholarshipInfo | null>(null);
+  const { features, grades, lessons, subjects, currentUser, visibilitySettings } = useJournal();
+  const [remote, setRemote] = useState<ScholarshipInfo | null>(null);
 
   const ownDiary = ['student', 'vip', 'starosta', 'admin'].includes(currentUser.role);
   const hidden = visibilitySettings.hideScholarship || !features.scholarship;
 
+  const local = useMemo(() => {
+    if (hidden || !ownDiary) return null;
+    return scholarshipFromGrades(grades, lessons, subjects, currentUser.id);
+  }, [hidden, ownDiary, grades, lessons, subjects, currentUser.id]);
+
   useEffect(() => {
     if (hidden || !ownDiary) {
-      setInfo(null);
+      setRemote(null);
       return;
     }
     let cancelled = false;
     fetchScholarship()
-      .then((r) => !cancelled && setInfo(r.enabled ? r : null))
-      .catch(() => !cancelled && setInfo(null));
+      .then((r) => !cancelled && setRemote(r.enabled ? r : null))
+      .catch(() => !cancelled && setRemote(null));
     return () => {
       cancelled = true;
     };
   }, [hidden, ownDiary, grades, currentUser.id, currentUser.groupName]);
 
+  const info = remote ?? local;
   if (hidden || !info) return null;
 
   return (
@@ -56,10 +63,18 @@ export const ScholarshipCard: React.FC = () => {
           <div key={st.level} className="space-y-1">
             <div
               className={`h-1.5 rounded-full transition-colors ${
-                st.level <= info.level && info.level > 0 ? 'bg-inverse' : st.level === 0 && info.level === 0 ? 'bg-ink-6' : 'bg-ov/[0.07]'
+                st.level <= info.level && info.level > 0
+                  ? 'bg-inverse'
+                  : st.level === 0 && info.level === 0
+                    ? 'bg-ink-6'
+                    : 'bg-ov/[0.07]'
               }`}
             />
-            <div className={`text-[10px] text-center ${st.level === info.level ? 'text-ink font-medium' : 'text-ink-6'}`}>
+            <div
+              className={`text-[10px] text-center ${
+                st.level === info.level ? 'text-ink font-medium' : 'text-ink-6'
+              }`}
+            >
               {st.level} · {st.short}
             </div>
           </div>

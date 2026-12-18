@@ -20,6 +20,9 @@ export default defineConfig({
         display: 'standalone',
         lang: 'ru',
         start_url: '/',
+        scope: '/',
+        id: '/',
+        orientation: 'any',
         icons: [
           {
             src: 'pwa-icon.svg',

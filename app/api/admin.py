@@ -300,6 +300,44 @@ async def export_teacher_codes_xlsx(
     )
 
 
+@router.post("/teachers/codes-xlsx/send")
+async def send_teacher_codes_xlsx(
+    payload: TeacherCodesExportIn,
+    user: User = Depends(require_roles(["admin"])),
+):
+    """Отправить Excel с кодами в Telegram админу (в Mini App download часто не работает)."""
+    from aiogram.types import BufferedInputFile
+
+    from app.bot.loader import bot
+    from app.core.config import BOT_TOKEN
+    from app.services.codes_xlsx import build_codes_xlsx
+
+    if not payload.rows:
+        raise HTTPException(status_code=400, detail="Нет строк для Excel")
+    if not user.tg_id:
+        raise HTTPException(
+            status_code=400,
+            detail="Привяжите Telegram — файл уйдёт в личку с ботом",
+        )
+    if not BOT_TOKEN or ":" not in BOT_TOKEN or "DEV_PLACEHOLDER" in BOT_TOKEN:
+        raise HTTPException(status_code=503, detail="Telegram-бот не настроен на этом сервере")
+
+    content, fname = build_codes_xlsx(
+        payload.rows,
+        sheet_title=payload.sheet_title,
+        filename=payload.filename or payload.sheet_title,
+    )
+    try:
+        await bot.send_document(
+            user.tg_id,
+            BufferedInputFile(content, filename=fname),
+            caption="📎 Excel: ФИО | Логин | Код входа",
+        )
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"Не удалось отправить файл в Telegram: {e}") from e
+    return {"status": "ok", "filename": fname}
+
+
 @router.put("/teachers/subjects")
 async def set_teacher_subjects(
     payload: TeacherSubjectsIn,
@@ -458,6 +496,27 @@ async def toggle_vip(
     raise HTTPException(status_code=410, detail="Система VIP-студентов удалена")
 
 
+@router.post("/student/{student_id}/ensure-login")
+async def ensure_student_login(
+    student_id: int,
+    user: User = Depends(require_roles(["admin", "starosta"])),
+    db: AsyncSession = Depends(get_db),
+):
+    """Выдать сайтовый логин, если ещё пуст (создатель/админ себе или подопечному)."""
+    from app.core.login_gen import ensure_user_login
+
+    target = (await db.execute(select(User).where(User.id == student_id))).scalar_one_or_none()
+    if not target:
+        raise HTTPException(status_code=404, detail="Пользователь не найден")
+    # Себе — всегда (роль уже admin/starosta через Depends); чужому — manage/admin.
+    if target.id != user.id and not can_manage_member(user, target) and not is_global_admin(user):
+        raise HTTPException(status_code=403, detail="Недостаточно прав")
+
+    login = await ensure_user_login(db, target)
+    await db.commit()
+    return {"status": "ok", "user_id": target.id, "login": login}
+
+
 @router.post("/student/{student_id}/reset-password")
 async def reset_student_password(
     student_id: int,
@@ -485,17 +544,20 @@ async def reset_student_password(
     if ROLE_FOUNDER in target_roles and not is_owner(user):
         raise HTTPException(status_code=403, detail="Пароль создателя может сбросить только создатель")
 
+    from app.core.login_gen import ensure_user_login
+
     had = bool(target.password_hash)
     target.password_hash = None
     # Чтобы снова войти на сайт логином + личным кодом
     if hasattr(target, "code_used_web"):
         target.code_used_web = False
+    login = await ensure_user_login(db, target)
     await identity.revoke_user_sessions(db, target.id)
     await db.commit()
     return {
         "status": "ok",
         "user_id": target.id,
-        "login": target.login or "",
+        "login": login,
         "had_password": had,
         "needs_password": True,
         "hint": "Пользователь задаст новый пароль после входа (логин+личный код или /auth).",
@@ -825,7 +887,13 @@ async def update_student(
     if payload.full_name is not None and payload.full_name.strip():
         body["full_name"] = payload.full_name.strip()
     if payload.group_name is not None and payload.group_name != target.group_name:
-        if (target.role or "") == "teacher" or not group_exists(payload.group_name):
+        # Преподаватель «живёт» на теге потока; учебную группу меняем только не-teacher.
+        if (target.role or "") == "teacher":
+            raise HTTPException(
+                status_code=400,
+                detail="У преподавателя группа = поток; учебную группу назначьте через роль студента",
+            )
+        if not group_exists(payload.group_name):
             raise HTTPException(status_code=400, detail="Неизвестная группа")
         if not verify_group_access(user, payload.group_name):
             raise HTTPException(status_code=403, detail="Нет доступа к целевой группе")

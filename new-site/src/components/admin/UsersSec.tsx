@@ -21,6 +21,7 @@ import {
   fetchAllUsers,
   fetchSubjects,
   downloadTeacherCodesXlsx,
+  ensureLoginApi,
   bulkAddStudentsApi,
   bulkDeleteUsersApi,
   purgeUsersApi,
@@ -598,10 +599,20 @@ export const UsersSec: React.FC<UsersSecProps> = ({ initialTab = 'students' }) =
       showToast(`Создано преподавателей: ${issued.length}`, 'success');
       if (issued.length) {
         try {
-          await downloadTeacherCodesXlsx(issued, { sheetTitle: sheet, filename: sheet });
-          showToast('Excel с кодами скачан', 'success');
+          const how = await downloadTeacherCodesXlsx(issued, { sheetTitle: sheet, filename: sheet });
+          showToast(
+            how === 'sent'
+              ? 'Excel отправлен вам в Telegram'
+              : 'Excel с кодами скачан (список также ниже)',
+            'success',
+          );
         } catch (e) {
-          showToast(e instanceof Error ? e.message : 'Не удалось скачать Excel', 'error');
+          showToast(
+            e instanceof Error
+              ? `${e.message}. Коды сохранены в списке ниже — скопируйте или нажмите Excel.`
+              : 'Excel не скачался — коды в списке ниже',
+            'error',
+          );
         }
       }
       setBulkText('');
@@ -640,10 +651,23 @@ export const UsersSec: React.FC<UsersSecProps> = ({ initialTab = 'students' }) =
       );
       if (result.created.length) {
         try {
-          await downloadTeacherCodesXlsx(result.created, { sheetTitle: group, filename: group });
-          showToast('Excel с кодами скачан', 'success');
+          const how = await downloadTeacherCodesXlsx(result.created, {
+            sheetTitle: group,
+            filename: group,
+          });
+          showToast(
+            how === 'sent'
+              ? 'Excel отправлен вам в Telegram'
+              : 'Excel с кодами скачан (список также ниже)',
+            'success',
+          );
         } catch (e) {
-          showToast(e instanceof Error ? e.message : 'Не удалось скачать Excel', 'error');
+          showToast(
+            e instanceof Error
+              ? `${e.message}. Коды сохранены в списке ниже — скопируйте или нажмите Excel.`
+              : 'Excel не скачался — коды в списке ниже',
+            'error',
+          );
         }
       }
       setBulkText('');
@@ -753,6 +777,10 @@ export const UsersSec: React.FC<UsersSecProps> = ({ initialTab = 'students' }) =
         fullName: editName.trim(),
         code: editCode.trim() || undefined,
         tgId: editTg.trim() ? Number(editTg.trim()) : null,
+        groupName:
+          selected.role !== 'teacher' && selected.role !== 'curator'
+            ? editGroup || undefined
+            : undefined,
       });
       if (upd && 'pending' in upd && upd.pending) {
         showToast(upd.message || 'Заявка отправлена на модерацию', 'info');
@@ -866,7 +894,12 @@ export const UsersSec: React.FC<UsersSecProps> = ({ initialTab = 'students' }) =
                 onClick={() => {
                   const sheet = kind === 'students' ? bulkStudentGroup || activeGroup : 'Преподаватели';
                   void downloadTeacherCodesXlsx(bulkCodes, { sheetTitle: sheet, filename: sheet })
-                    .then(() => showToast('Excel скачан', 'success'))
+                    .then((how) =>
+                      showToast(
+                        how === 'sent' ? 'Excel отправлен в Telegram' : 'Excel скачан',
+                        'success',
+                      ),
+                    )
                     .catch((e) =>
                       showToast(e instanceof Error ? e.message : 'Ошибка скачивания', 'error'),
                     );
@@ -1330,7 +1363,28 @@ export const UsersSec: React.FC<UsersSecProps> = ({ initialTab = 'students' }) =
                 <span className="text-ink-5">Логин (сайт)</span>
                 <span className="font-mono text-ink select-all">{selected.login}</span>
               </div>
-            ) : null}
+            ) : (
+              <button
+                type="button"
+                disabled={busy || !isSuperAdmin}
+                onClick={() => {
+                  setBusy(true);
+                  void ensureLoginApi(selected.id)
+                    .then((r) => {
+                      showToast(`Логин выдан: ${r.login}`, 'success');
+                      setSelected({ ...selected, login: r.login });
+                      void refreshAll();
+                    })
+                    .catch((e: unknown) => {
+                      showToast(e instanceof Error ? e.message : 'Не удалось выдать логин', 'error');
+                    })
+                    .finally(() => setBusy(false));
+                }}
+                className="w-full py-2 rounded-xl bg-sky-500/15 text-sky-200 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+              >
+                Выдать логин для сайта
+              </button>
+            )}
             {canResetPassword && selected.login && (
               <button
                 type="button"

@@ -10,6 +10,7 @@ import { ExpulsionOverlay } from './components/common/ExpulsionOverlay';
 import { ExpulsionBanner } from './components/common/ExpulsionBanner';
 import { OfflineOverlay } from './components/common/OfflineOverlay';
 import { OfflineBanner } from './components/common/OfflineBanner';
+import { InstallAppBanner } from './components/common/InstallAppBanner';
 import { BootScreen, SetPasswordGate } from './components/common/BootScreen';
 import { currentPlatform, getSessionToken } from './api/client';
 import { JoinPage } from './components/join/JoinPage';
@@ -129,6 +130,7 @@ const MainLayout: React.FC = () => {
       {/* Top Demo Platform & Role Switcher */}
       <PlatformSwitcher />
       <OfflineBanner />
+      <InstallAppBanner />
 
       {/* Main Content Container */}
       <div className={`w-full flex-1 flex flex-col ${containerClasses}`}>

@@ -54,6 +54,8 @@ async def seed_initial_data(session: AsyncSession):
         raise RuntimeError("Не удалось сгенерировать уникальный код входа")
 
     # Создатели / админы только из ENV (ADMIN_IDS / OWNER_IDS) — без списков студентов.
+    from app.core.login_gen import ensure_user_login
+
     for admin_id in ADMIN_IDS:
         res = await session.execute(select(User).where(User.tg_id == admin_id))
         admin_u = res.scalar_one_or_none()
@@ -62,7 +64,7 @@ async def seed_initial_data(session: AsyncSession):
             from app.core.groups import all_group_names
             from app.core.config import GROUPS
             home = (all_group_names() or list(GROUPS) or ["all"])[0]
-            session.add(User(
+            admin_u = User(
                 tg_id=admin_id,
                 full_name="Создатель" if is_creator else "Администратор",
                 fio_norm=f"admin_{admin_id}",
@@ -70,12 +72,18 @@ async def seed_initial_data(session: AsyncSession):
                 group_name=home,
                 role="student" if is_creator else "uch_otdel",
                 is_vip=False,
-            ))
+            )
+            session.add(admin_u)
+            await session.flush()
+            await ensure_user_login(session, admin_u)
         else:
             if is_creator:
                 admin_u.role = "student"
             elif not admin_u.role or admin_u.role == "admin":
                 admin_u.role = "uch_otdel"
+            if not (admin_u.code or "").strip():
+                admin_u.code = unique_code()
+            await ensure_user_login(session, admin_u)
 
     default_settings = {
         "maintenance": "false",

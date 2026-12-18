@@ -40,11 +40,14 @@ const BLOCKED_PREFIXES = [
 ];
 
 let listeners: Array<(s: OfflineStatus) => void> = [];
+/** Стартуем «онлайн»: в Telegram/MAX WebView navigator.onLine часто врёт. */
 let status: OfflineStatus = {
-  online: typeof navigator !== 'undefined' ? navigator.onLine : true,
+  online: true,
   fromCache: false,
   cachedAt: null,
 };
+/** Подтверждённый офлайн только после реального сбоя сети (не по navigator). */
+let confirmedOffline = false;
 
 function emit() {
   for (const fn of listeners) {
@@ -73,14 +76,59 @@ export function setFromCache(cachedAt: number | null) {
   emit();
 }
 
+/** Успешный ответ API — сеть есть (сбрасывает ложный «офлайн» WebView). */
+export function markReachable() {
+  confirmedOffline = false;
+  if (!status.online || status.fromCache) {
+    status = { ...status, online: true, fromCache: false };
+    emit();
+  } else {
+    status = { ...status, online: true };
+  }
+}
+
+/** Реальный сбой fetch (не Abort/401) — показать баннер и резать мутации. */
+export function markUnreachable() {
+  confirmedOffline = true;
+  status = { ...status, online: false };
+  emit();
+}
+
+export function isConfirmedOffline(): boolean {
+  return confirmedOffline;
+}
+
+/** В браузере можно доверять navigator; в Mini App — нет. */
+export function trustNavigatorOnline(): boolean {
+  try {
+    const w = window as Window & {
+      Telegram?: { WebApp?: { initData?: string } };
+      WebApp?: { initData?: string };
+    };
+    if (w.Telegram?.WebApp?.initData) return false;
+    if (w.WebApp?.initData) return false;
+  } catch {
+    /* ignore */
+  }
+  return true;
+}
+
 export function installOfflineListeners() {
   if (typeof window === 'undefined') return;
-  const sync = () => {
-    status = { ...status, online: navigator.onLine, fromCache: navigator.onLine ? false : status.fromCache };
+  const onOnline = () => {
+    confirmedOffline = false;
+    status = { ...status, online: true, fromCache: false };
     emit();
   };
-  window.addEventListener('online', sync);
-  window.addEventListener('offline', sync);
+  const onOffline = () => {
+    // В Mini App событие offline часто ложное — игнорируем, пока не упадёт fetch.
+    if (!trustNavigatorOnline()) return;
+    confirmedOffline = true;
+    status = { ...status, online: false };
+    emit();
+  };
+  window.addEventListener('online', onOnline);
+  window.addEventListener('offline', onOffline);
 }
 
 function openDb(): Promise<IDBDatabase> {

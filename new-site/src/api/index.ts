@@ -876,19 +876,33 @@ export async function setSubjectsTeacherApi(
   });
 }
 
-/** Скачать Excel: ФИО | Логин | Код входа. filename/sheet — имя группы (R26.1.xlsx). */
+/** Скачать Excel или отправить в Telegram (Mini App часто блокирует download). */
 export async function downloadTeacherCodesXlsx(
   rows: { fullName: string; code: string; login?: string }[],
-  opts?: { sheetTitle?: string; filename?: string },
-): Promise<void> {
+  opts?: { sheetTitle?: string; filename?: string; preferSend?: boolean },
+): Promise<'downloaded' | 'sent'> {
+  const body = {
+    rows: rows.map((r) => ({ full_name: r.fullName, login: r.login || '', code: r.code })),
+    sheet_title: opts?.sheetTitle || undefined,
+    filename: opts?.filename || opts?.sheetTitle || undefined,
+  };
+
+  const { getPlatformBridge } = await import('../utils/platformBridge');
+  const bridgeKind = getPlatformBridge().kind;
+  const inMessenger = bridgeKind === 'telegram' || bridgeKind === 'max';
+  if (opts?.preferSend !== false && inMessenger) {
+    try {
+      await apiFetch('/api/admin/teachers/codes-xlsx/send', { method: 'POST', body });
+      return 'sent';
+    } catch {
+      /* fallback: попробуем обычное скачивание */
+    }
+  }
+
   const { apiFetchBlob } = await import('./client');
   const { blob } = await apiFetchBlob('/api/admin/teachers/codes-xlsx', {
     method: 'POST',
-    body: {
-      rows: rows.map((r) => ({ full_name: r.fullName, login: r.login || '', code: r.code })),
-      sheet_title: opts?.sheetTitle || undefined,
-      filename: opts?.filename || opts?.sheetTitle || undefined,
-    },
+    body,
   });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -898,7 +912,9 @@ export async function downloadTeacherCodesXlsx(
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  // В WebView revoke сразу может оборвать download — чуть подождём
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  return 'downloaded';
 }
 
 export async function fetchStaffPerms(): Promise<{
@@ -1043,7 +1059,13 @@ export async function updateStudentTgIdApi(id: number, tgId: number | null): Pro
 
 export async function updateStudentApi(
   id: number,
-  patch: { fullName?: string; role?: string; code?: string; tgId?: number | null },
+  patch: {
+    fullName?: string;
+    role?: string;
+    code?: string;
+    tgId?: number | null;
+    groupName?: string;
+  },
 ): Promise<void | { pending: true; requestId: number; message?: string }> {
   const raw = await apiFetch<{
     status?: string;
@@ -1056,11 +1078,17 @@ export async function updateStudentApi(
       role: patch.role,
       code: patch.code,
       tg_id: patch.tgId === null ? 0 : patch.tgId,
+      group_name: patch.groupName || undefined,
     },
   });
   if (raw?.status === 'pending' && raw.request_id) {
     return { pending: true, requestId: raw.request_id, message: raw.message };
   }
+}
+
+/** Выдать сайтовый логин, если ещё пуст. */
+export async function ensureLoginApi(id: number): Promise<{ login: string }> {
+  return apiFetch<{ login: string }>(`/api/admin/student/${id}/ensure-login`, { method: 'POST' });
 }
 
 export async function setBlockedApi(id: number, isBlocked: boolean, reason?: string): Promise<void> {

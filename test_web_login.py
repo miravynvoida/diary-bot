@@ -39,7 +39,8 @@ async def main() -> None:
     assert validate_login_format("good_login1") is None
     assert validate_login_format("admin") is not None
     assert login_base_from_fio("Иванов Иван Иванович") == "ivanov_ii"
-    assert safe_excel_filename("Р 26-1") == "R26.1.xlsx"
+    assert safe_excel_filename("Р 26-1") == "Р_26-1.xlsx"
+    assert safe_excel_filename("Р26-1") == "Р_26-1.xlsx"
     h = hash_password("mypassword1")
     assert verify_password("mypassword1", h)
 

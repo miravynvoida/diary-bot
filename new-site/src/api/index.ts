@@ -907,8 +907,13 @@ export async function downloadTeacherCodesXlsx(
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  const rawName = (opts?.filename || opts?.sheetTitle || 'codes').replace(/[^\w.\-]+/g, '_');
-  a.download = rawName.toLowerCase().endsWith('.xlsx') ? rawName : `${rawName}.xlsx`;
+  // Кириллицу («Р») не выкидываем — иначе «Р 26-1» превращалось в «_26-1.xlsx»
+  const rawName = (opts?.filename || opts?.sheetTitle || 'codes')
+    .replace(/[<>:"/\\|?*\x00-\x1f]+/g, '')
+    .replace(/\s+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  a.download = rawName.toLowerCase().endsWith('.xlsx') ? rawName : `${rawName || 'codes'}.xlsx`;
   document.body.appendChild(a);
   a.click();
   a.remove();

@@ -145,14 +145,15 @@ async def backfill_missing_logins(session: AsyncSession) -> int:
 
 
 def safe_excel_filename(group_or_title: str, *, fallback: str = "codes") -> str:
-    """«Р 26-1» → R26.1.xlsx; пробелы/кириллица → безопасное имя файла."""
+    """«Р 26-1» → Р_26-1.xlsx; пробелы → _; кириллица сохраняется."""
     raw = (group_or_title or "").strip() or fallback
-    # Частый кейс: Р 26-1 / Р26-1
+    # Частый кейс: Р 26-1 / Р26-1 / P 26-1
     m = re.match(r"^[РрPp]\s*(\d+)\s*[-–—.]?\s*(\d+)\s*$", raw)
     if m:
-        return f"R{m.group(1)}.{m.group(2)}.xlsx"
-    t = translit(raw).replace("_", ".")
-    t = re.sub(r"[^a-z0-9._-]+", "", t).strip("._-") or fallback
+        return f"Р_{m.group(1)}-{m.group(2)}.xlsx"
+    # Убираем только запрещённые в именах файлов символы, буквы (в т.ч. кириллицу) оставляем
+    t = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "", raw)
+    t = re.sub(r"\s+", "_", t).strip("._") or fallback
     if not t.lower().endswith(".xlsx"):
         t = f"{t}.xlsx"
     return t[:80]

@@ -1,3 +1,4 @@
+import re
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -283,7 +284,9 @@ async def export_teacher_codes_xlsx(
     payload: TeacherCodesExportIn,
     user: User = Depends(require_roles(["admin"])),
 ):
-    """Скачать Excel: ФИО | Логин | Код входа. Имя файла — от группы (R26.1.xlsx)."""
+    """Скачать Excel: ФИО | Логин | Код входа. Имя файла — от группы (Р_26-1.xlsx)."""
+    from urllib.parse import quote
+
     from fastapi.responses import Response
 
     from app.services.codes_xlsx import build_codes_xlsx
@@ -293,10 +296,18 @@ async def export_teacher_codes_xlsx(
         sheet_title=payload.sheet_title,
         filename=payload.filename or payload.sheet_title,
     )
+    # ASCII fallback + UTF-8 filename* — иначе кириллица в Content-Disposition ломается
+    ascii_name = re.sub(r"[^A-Za-z0-9._-]+", "_", fname) or "codes.xlsx"
+    if not ascii_name.lower().endswith(".xlsx"):
+        ascii_name += ".xlsx"
     return Response(
         content=content,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(fname)}'
+            ),
+        },
     )
 
 

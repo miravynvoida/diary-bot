@@ -1,32 +1,61 @@
 # Деплой на Bothost ([документация](https://bothost.ru/docs/))
 
-## Варианты
+## Схема
 
-1. **GitHub** — подключите репозиторий в дашборде Bothost (ветка `main` / `master`).
-2. **Архив** — загрузите `.zip` через «Загрузка бота из архива».
+**Один** бот на Bothost (платформа в форме = Telegram) + **одна** Postgres с тарифа.
 
-В проекте уже есть `Dockerfile` (сборка `new-site` + Python + embedded Postgres).
+| Канал | Как |
+|--------|-----|
+| Telegram | `BOT_TOKEN` |
+| MAX | `MAX_BOT_TOKEN` + `MAX_BOT_USERNAME` + `MAX_WEBHOOK_SECRET` |
+| Сайт + Mini App | один `WEBAPP_URL=https://…` (домен Bothost / привязанный к Mini App) |
 
-## Обязательные ENV
+Сайт и Telegram Mini App — **один и тот же HTTPS-домен** (`WEBAPP_URL`). В BotFather → Mini App URL = этот же адрес. В кабинете MAX → URL мини-приложения = он же.
 
-| Переменная | Значение |
-|------------|----------|
-| `BOT_TOKEN` | токен Telegram-бота |
-| `ADMIN_IDS` | ваш Telegram ID (создатель) |
-| `OWNER_IDS` | то же или список создателей |
-| `WEBAPP_URL` | `https://ваш-домен.bothost…` |
-| `PORT` | обычно `8000` (см. проброс портов Bothost) |
-| `BOT_USERNAME` | имя бота без `@` |
-| `SEED_INITIAL_DATA` | **не ставить** или `0` — пустая БД; роли создаёте сами |
+## GitHub
 
-Опционально: `MAX_BOT_TOKEN`, `MAX_WEBHOOK_SECRET`, `MIGRATEBASE_URL` (не путать с `DATABASE_URL`).
+Репозиторий: https://github.com/miravynvoida/diary-bot-1342 (private).  
+В Bothost: «Подключение приватного репозитория» + deploy key / токен.
 
-## Данные
+## ENV на Bothost (вставить в панель)
 
-- Persistent path: `/app/data` (`DATA_DIR`) — БД между обновлениями.
-- В архиве **нет** `.env`, `*.db`, списков реальных студентов.
-- Создатель из `ADMIN_IDS`/`OWNER_IDS` появляется при первом `/start`; дальше — потоки, группы, студенты в админке.
+```env
+BOT_TOKEN=<токен Telegram>
+BOT_USERNAME=vvf_mtuci_edbot
+ADMIN_IDS=8580512680,8411029132
+OWNER_IDS=8580512680,8411029132
 
-## Точка входа
+WEBAPP_URL=https://<ваш-домен-bothost-или-кастом>
+PORT=8000
 
-`run.py` (через entrypoint Docker). Главный файл в Bothost: не нужен, если используется Dockerfile.
+WEB_LOGIN_ENABLED=1
+
+MAX_BOT_TOKEN=<токен MAX>
+MAX_BOT_USERNAME=se14458358_bot
+MAX_WEBHOOK_SECRET=<длинная случайная строка>
+
+DATABASE_URL=postgresql+asyncpg://<user>:<pass>@<host>:5432/<db>
+# или SQL_HOST / SQL_USER / SQL_PASSWORD / SQL_DB_NAME — как выдаст Bothost Postgres
+
+SEED_INITIAL_DATA=0
+BETA_TEST=0
+ALLOW_UNSIGNED_TG_ID=0
+DEV_ADMIN_FALLBACK=0
+```
+
+Не ставить `MIGRATEBASE_PULL` на этом инстансе (одна живая БД).
+
+## После деплоя
+
+1. BotFather → Menu Button / Mini App → `WEBAPP_URL`
+2. MAX кабинет → URL мини-приложения → `WEBAPP_URL`
+3. Первый `/start` от каждого создателя (tg id из `OWNER_IDS`) — появится учётка создателя
+4. Дальше в админке: потоки, группы, студенты (без автосида ФИО)
+
+## Локально подогнать .env
+
+```bash
+python scripts/apply_prod_env.py https://ВАШ-ДОМЕН
+```
+
+Скрипт выставит двух создателей, MAX-ник, сайт, выключит сид/бету/dev-флаги; токены не трогает.

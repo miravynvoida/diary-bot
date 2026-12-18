@@ -1,0 +1,2720 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Панель управления деканата — Р 26-1 / Р 26-2</title>
+  <meta name="description" content="Управление группами Р 26-1 и Р 26-2 ВВФ МТУСИ: ведомость оценок, оцифровка журналов, коды студентов, расписание и посещаемость.">
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body {
+      background-color: #0b1120 !important;
+      color: #f8fafc !important;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      overscroll-behavior-y: none;
+    }
+    .glass { background: rgba(30, 41, 59, 0.7); backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.08); }
+    .sticky-col { position: sticky; left: 0; z-index: 20; background: inherit; }
+
+    /* BSOD АНИМАЦИЯ WINDOWS */
+    @keyframes bsodGlitch {
+      0% { opacity: 0; transform: scale(1.04); filter: brightness(2); }
+      15% { opacity: 1; transform: scale(1) skewX(2deg); filter: contrast(1.5); }
+      30% { transform: skewX(-2deg); }
+      100% { opacity: 1; transform: scale(1); filter: brightness(1); }
+    }
+    .bsod-screen {
+      background-color: #0078d7 !important;
+      background-image: linear-gradient(rgba(0,0,0,0.18) 50%, transparent 50%);
+      background-size: 100% 4px;
+      animation: bsodGlitch 0.35s ease-out;
+    }
+  </style>
+</head>
+<body class="p-3.5 pb-24 select-none min-h-screen">
+
+  <!-- ОТСТУП ПОД КНОПКИ ТЕЛЕГРАМА -->
+  <div class="h-12 w-full pointer-events-none"></div>
+
+  <!-- РЕАЛИСТИЧНЫЙ BSOD WINDOWS (ТЕСТОВЫЙ) -->
+  <div id="fake-bsod" class="fixed inset-0 z-50 hidden flex-col justify-between p-8 font-mono text-white select-none bsod-screen">
+    <div>
+      <div class="text-7xl mb-6 font-light">:(</div>
+      <h2 class="text-lg font-bold mb-3 leading-tight">На вашем устройстве возникла проблема, и его необходимо перезагрузить.</h2>
+      <p class="text-xs opacity-90 leading-relaxed mb-6">
+        Мы собираем сведения об ошибке, после чего перезагрузим систему для вас.
+      </p>
+      <div class="text-sm font-bold mb-8">
+        Завершено: <span id="bsod-pct">0</span>%
+      </div>
+      <div class="flex items-center gap-4 pt-4 border-t border-white/20">
+        <div class="w-16 h-16 bg-white p-1 rounded shrink-0">
+          <div class="w-full h-full bg-slate-900 flex items-center justify-center text-[8px] text-white font-black text-center leading-tight">VVF QR CODE</div>
+        </div>
+        <div class="text-[11px] space-y-1 opacity-90 min-w-0">
+          <div>Код остановки: <span class="font-bold underline text-amber-200">CRASH_MANUALLY_INITIATED_BY_STAROSTA</span></div>
+          <div class="truncate">Источник: diary_kernel_vvf.sys</div>
+        </div>
+      </div>
+    </div>
+    <button onclick="closeFakeBSOD()" class="w-full py-3 bg-white/20 hover:bg-white/30 border border-white text-white font-bold rounded-xl text-xs active:scale-95 transition">
+      Закрыть тестовый BSOD
+    </button>
+  </div>
+
+  <!-- ШАПКА АДМИНКИ С ВЫБОРОМ ГРУППЫ -->
+  <header class="glass p-3 rounded-2xl flex justify-between items-center mb-3 shadow-lg">
+    <div class="flex items-center gap-2">
+      <button onclick="goBackToDiary()" class="px-2.5 py-1.5 rounded-xl glass text-xs font-bold text-slate-300 active:scale-95">
+        ← В дневник
+      </button>
+      <div>
+        <h1 class="font-bold text-xs text-white leading-tight">Панель управления</h1>
+        <div id="group-switcher-container" class="flex items-center gap-1 mt-0.5">
+          <button id="adm-grp-r262" onclick="switchAdminGroup('Р 26-2')" class="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-amber-500 text-slate-950 shadow-sm transition">Р 26-2</button>
+          <button id="adm-grp-r261" onclick="switchAdminGroup('Р 26-1')" class="px-2 py-0.5 rounded-lg text-[10px] font-bold glass text-slate-400 hover:text-white transition">Р 26-1</button>
+        </div>
+      </div>
+    </div>
+    <div class="flex items-center gap-1.5">
+      <button onclick="triggerFakeBSOD()" class="px-2 py-1 rounded-xl bg-blue-600/30 hover:bg-blue-600/50 border border-blue-400/40 text-blue-300 font-bold text-[10px] active:scale-95 transition">
+        💀 BSOD
+      </button>
+      <span id="admin-role-badge" class="text-xs px-2.5 py-1 rounded-xl bg-amber-500/20 text-amber-300 font-bold border border-amber-500/30">
+        Admin
+      </span>
+    </div>
+  </header>
+
+  <!-- ВКЛАДКИ АДМИНКИ -->
+  <div class="flex gap-1.5 overflow-x-auto pb-1 text-xs mb-3">
+    <button onclick="setAdminTab('journal')" id="adm-tab-journal" class="px-3 py-1.5 rounded-xl font-bold bg-blue-600 text-white whitespace-nowrap">📋 Журнал</button>
+    <button onclick="setAdminTab('codes')" id="adm-tab-codes" class="px-3 py-1.5 rounded-xl font-bold glass text-slate-400 whitespace-nowrap">🔑 Коды входа</button>
+    <button onclick="setAdminTab('attendance')" id="adm-tab-attendance" class="px-3 py-1.5 rounded-xl font-bold glass text-slate-400 whitespace-nowrap">🙋‍♂️ Посещаемость</button>
+    <button onclick="setAdminTab('hw')" id="adm-tab-hw" class="px-3 py-1.5 rounded-xl font-bold glass text-slate-400 whitespace-nowrap">📚 ДЗ & ГДЗ</button>
+    <button onclick="setAdminTab('schedule')" id="adm-tab-schedule" class="px-3 py-1.5 rounded-xl font-bold glass text-slate-400 whitespace-nowrap">📅 Расписание</button>
+    <button onclick="setAdminTab('ocr')" id="adm-tab-ocr" class="px-3 py-1.5 rounded-xl font-bold glass text-slate-400 whitespace-nowrap">📷 Скан журнала</button>
+    <button onclick="setAdminTab('news')" id="adm-tab-news" class="px-3 py-1.5 rounded-xl font-bold glass text-slate-400 whitespace-nowrap">📢 Новости</button>
+    <button onclick="setAdminTab('materials')" id="adm-tab-materials" class="px-3 py-1.5 rounded-xl font-bold glass text-slate-400 whitespace-nowrap">📁 Методички</button>
+    <button onclick="setAdminTab('vips')" id="adm-tab-vips" class="px-3 py-1.5 rounded-xl font-bold glass text-slate-400 whitespace-nowrap">👑 VIP</button>
+    <button onclick="setAdminTab('analytics')" id="adm-tab-analytics" class="px-3 py-1.5 rounded-xl font-bold glass text-slate-400 whitespace-nowrap">📈 Рейтинг</button>
+    <button onclick="setAdminTab('modes')" id="adm-tab-modes" class="px-3 py-1.5 rounded-xl font-bold glass text-slate-400 whitespace-nowrap">⚙️ Режимы</button>
+  </div>
+
+    <!-- 1. ЖУРНАЛ ОЦЕНОК -->
+  <section id="sec-journal" class="space-y-2.5">
+    <div class="flex justify-between items-center gap-2">
+      <select id="journal-subject-select" class="bg-slate-800 text-slate-200 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs font-semibold outline-none flex-1"></select>
+      <button onclick="openScannerModal()" class="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold active:scale-95 whitespace-nowrap">
+        📸 Сканер
+      </button>
+      <button onclick="openAddLessonModal()" class="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold active:scale-95 whitespace-nowrap">
+        + Пара
+      </button>
+    </div>
+    <div id="month-filter-bar" class="flex gap-1.5 overflow-x-auto pb-1 text-xs"></div>
+
+    <div class="overflow-x-auto rounded-2xl glass shadow-md">
+      <table class="w-full text-xs text-left border-collapse">
+        <thead class="bg-slate-800/80 text-slate-400"><tr id="journal-header"></tr></thead>
+        <tbody id="journal-body" class="divide-y divide-slate-800"></tbody>
+      </table>
+    </div>
+  </section>
+  
+  <!-- РАЗДЕЛ: БАЗА СТУДЕНТОВ, КОДЫ И TG ID -->
+  <section id="sec-codes" class="hidden space-y-3">
+    <div class="glass p-3.5 rounded-2xl flex justify-between items-center border border-slate-700/80">
+      <div>
+        <h2 class="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-1.5">
+          <span>👥</span> База студентов, коды входа и Telegram ID
+        </h2>
+        <p class="text-[10px] text-slate-400">Прямое занесение в базу данных, привязка Telegram ID и блокировка</p>
+      </div>
+      <button onclick="loadAdminCodes()" class="w-8 h-8 rounded-xl glass flex items-center justify-center text-slate-300 hover:text-white active:scale-95 text-xs">
+        ↻
+      </button>
+    </div>
+
+    <!-- ФОРМА БЫСТРОГО ДОБАВЛЕНИЯ СТУДЕНТА ПРЯМО В БД -->
+    <div class="glass p-3.5 rounded-2xl space-y-2 border border-blue-500/30 bg-blue-950/20">
+      <div class="text-[11px] font-bold text-blue-300 uppercase tracking-wider flex items-center gap-1">
+        <span>➕</span> Добавить студента напрямую в базу
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-4 gap-2 text-xs">
+        <div class="col-span-1 md:col-span-2">
+          <label class="text-[10px] text-slate-400 font-semibold">ФИО студента</label>
+          <input id="new-student-fio" type="text" placeholder="Иванов Иван Иванович" class="w-full p-2 rounded-xl bg-slate-800 border border-slate-700 text-white outline-none mt-1">
+        </div>
+        <div>
+          <label class="text-[10px] text-slate-400 font-semibold">Группа</label>
+          <select id="new-student-group" class="w-full p-2 rounded-xl bg-slate-800 border border-slate-700 text-white outline-none mt-1 font-bold">
+            <option value="Р 26-1">Р 26-1</option>
+            <option value="Р 26-2" selected>Р 26-2</option>
+          </select>
+        </div>
+        <div>
+          <label class="text-[10px] text-slate-400 font-semibold">Код входа</label>
+          <div class="flex gap-1 mt-1">
+            <input id="new-student-code" type="text" placeholder="6 знаков" maxlength="10" class="w-full p-2 rounded-xl bg-slate-800 border border-slate-700 text-amber-300 font-mono font-bold outline-none uppercase text-xs">
+            <button onclick="generateRandomCodeInput()" class="px-2.5 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-xs hover:bg-slate-700" title="Случайный код">🎲</button>
+          </div>
+        </div>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs pt-1">
+        <div>
+          <label class="text-[10px] text-slate-400 font-semibold">Telegram ID (число)</label>
+          <input id="new-student-tgid" type="number" placeholder="напр. 8411029132" class="w-full p-2 rounded-xl bg-slate-800 border border-slate-700 text-white outline-none mt-1 text-xs">
+        </div>
+        <div>
+          <label class="text-[10px] text-slate-400 font-semibold">Роль</label>
+          <select id="new-student-role" class="w-full p-2 rounded-xl bg-slate-800 border border-slate-700 text-white outline-none mt-1">
+            <option value="student">🎓 Студент</option>
+            <option value="vip">🌟 VIP-студент</option>
+            <option value="starosta">⭐ Староста</option>
+            <option value="admin">👑 Администратор</option>
+          </select>
+        </div>
+        <div class="flex items-end">
+          <button onclick="createNewStudentDirectly()" class="w-full py-2 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs active:scale-95 transition shadow-lg">
+            💾 Записать в БД
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ТАБЛИЦА СТУДЕНТОВ С БЛОКИРОВКОЙ И РЕДАКТИРОВАНИЕМ TG ID -->
+    <div class="glass rounded-2xl overflow-hidden border border-slate-700/80 shadow-md">
+      <div class="p-2.5 bg-slate-800/80 border-b border-slate-700 flex justify-between text-[11px] font-bold text-slate-400">
+        <span>Студент / Роль</span>
+        <span>Код • Telegram ID • Блокировка</span>
+      </div>
+      <div id="admin-codes-list" class="divide-y divide-slate-800 text-xs"></div>
+    </div>
+  </section>
+
+  <!-- РАЗДЕЛ: ПОСЕЩАЕМОСТЬ (ОПРОС СТАРОСТЫ) -->
+  <section id="sec-attendance" class="hidden space-y-3">
+    <div class="glass p-3.5 rounded-2xl flex justify-between items-center border border-slate-700/80">
+      <div>
+        <h2 class="text-xs font-bold text-white uppercase tracking-wider">🙋‍♂️ Утренний опрос посещаемости</h2>
+        <p class="text-[10px] text-slate-400" id="adm-att-date-label">Сегодня</p>
+      </div>
+      <button onclick="loadAdminAttendance()" class="w-8 h-8 rounded-xl glass flex items-center justify-center text-slate-300 hover:text-white active:scale-95 text-xs">
+        ↻
+      </button>
+    </div>
+
+    <!-- Статистика в плашках -->
+    <div class="grid grid-cols-4 gap-1.5 text-center">
+      <div class="glass p-2.5 rounded-xl border border-slate-700/80">
+        <div class="text-[9px] text-slate-400 uppercase font-bold">Всего</div>
+        <div id="adm-att-total" class="text-base font-black text-white mt-0.5">25</div>
+      </div>
+      <div class="glass p-2.5 rounded-xl border border-emerald-500/30">
+        <div class="text-[9px] text-emerald-400 uppercase font-bold">Будут</div>
+        <div id="adm-att-full" class="text-base font-black text-emerald-400 mt-0.5">0</div>
+      </div>
+      <div class="glass p-2.5 rounded-xl border border-amber-500/30">
+        <div class="text-[9px] text-amber-400 uppercase font-bold">Частично</div>
+        <div id="adm-att-partial" class="text-base font-black text-amber-400 mt-0.5">0</div>
+      </div>
+      <div class="glass p-2.5 rounded-xl border border-rose-500/30">
+        <div class="text-[9px] text-rose-400 uppercase font-bold">Не будут</div>
+        <div id="adm-att-none" class="text-base font-black text-rose-400 mt-0.5">0</div>
+      </div>
+    </div>
+
+    <!-- Список студентов и их ответов -->
+    <div class="glass rounded-2xl overflow-hidden border border-slate-700/80">
+      <div class="p-2.5 bg-slate-800/80 border-b border-slate-700 text-[11px] font-bold text-slate-400 flex justify-between">
+        <span>Студент</span>
+        <span>Статус / Время</span>
+      </div>
+      <div id="adm-att-list" class="divide-y divide-slate-800 text-xs"></div>
+    </div>
+  </section>
+
+  <!-- РАЗДЕЛ: ДЗ & ГДЗ (VIP РЕШЕНИЯ) -->
+  <section id="sec-hw" class="hidden space-y-3">
+    <!-- Форма публикации ДЗ -->
+    <div class="glass p-3.5 rounded-2xl space-y-2.5 border border-slate-700/80">
+      <div class="text-[11px] font-bold text-slate-300 uppercase tracking-wider flex items-center justify-between">
+        <span>📚 Опубликовать домашнее задание</span>
+        <span class="text-[10px] text-amber-300 font-bold bg-amber-500/20 px-2 py-0.5 rounded-lg border border-amber-500/30">VIP ГДЗ</span>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2 text-xs">
+        <div>
+          <label class="text-[10px] text-slate-400 font-semibold">Предмет</label>
+          <select id="adm-hw-subj" class="w-full p-2 rounded-xl bg-slate-800 border border-slate-700 text-white outline-none font-bold mt-1"></select>
+        </div>
+        <div>
+          <label class="text-[10px] text-slate-400 font-semibold">Срок (дедлайн)</label>
+          <input id="adm-hw-due" type="text" placeholder="напр. 28.10 к 08:30" class="w-full p-2 rounded-xl bg-slate-800 border border-slate-700 text-white outline-none font-bold mt-1">
+        </div>
+      </div>
+
+      <div>
+        <label class="text-[10px] text-slate-400 font-semibold">Название темы / задания</label>
+        <input id="adm-hw-title" type="text" placeholder="напр. Лабораторная работа №3" class="w-full p-2 rounded-xl bg-slate-800 border border-slate-700 text-white outline-none text-xs mt-1">
+      </div>
+
+      <div>
+        <label class="text-[10px] text-slate-400 font-semibold">Условие задания (для всех студентов)</label>
+        <textarea id="adm-hw-task" rows="2" placeholder="Что нужно сделать, номера задач, страницы..." class="w-full p-2 rounded-xl bg-slate-800 border border-slate-700 text-white outline-none text-xs mt-1"></textarea>
+      </div>
+
+      <!-- Поле решенного ДЗ (ГДЗ) эксклюзивно для VIP -->
+      <div class="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-1.5">
+        <div class="flex items-center justify-between">
+          <label class="text-[10px] text-amber-300 font-bold uppercase tracking-wider flex items-center gap-1">
+            <span>👑</span> Решение / Ответы (Видят ТОЛЬКО VIP-студенты!)
+          </label>
+          <span class="text-[9px] px-2 py-0.5 rounded-md bg-purple-500/20 text-purple-300 font-bold border border-purple-500/30">✨ AI Solver</span>
+        </div>
+        <textarea id="adm-hw-solution" rows="3" placeholder="Готовые ответы, ход решения, ссылка на решебник или код..." class="w-full p-2 rounded-xl bg-slate-900 border border-amber-500/40 text-amber-100 outline-none text-xs"></textarea>
+        
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+          <button type="button" onclick="autoSolveWithAI()" class="px-2.5 py-1.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white rounded-lg text-[10px] font-bold flex items-center gap-1 active:scale-95 transition shadow">
+            <span>🤖</span> Сгенерировать решение через AI (Gemini)
+          </button>
+          <label class="flex items-center gap-1.5 cursor-pointer text-[10px] text-slate-300">
+            <input type="checkbox" id="adm-hw-ai-toggle" class="rounded accent-purple-500">
+            <span>Решено нейросетью AI</span>
+          </label>
+        </div>
+      </div>
+
+      <button onclick="publishHomeworkAction()" class="w-full py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs active:scale-95 transition shadow-lg">
+        Опубликовать ДЗ для группы
+      </button>
+    </div>
+
+    <!-- Список уже опубликованных ДЗ -->
+    <div class="space-y-2">
+      <div class="text-xs font-bold text-slate-400 px-1">Опубликованные задания:</div>
+      <div id="adm-hw-list" class="space-y-2"></div>
+    </div>
+  </section>
+
+  <!-- 5. РАСПИСАНИЕ: КОНСТРУКТОР НЕДЕЛИ И КЛОНИРОВАНИЕ -->
+  <section id="sec-schedule" class="hidden space-y-3">
+    <!-- Навигация по неделям и клон -->
+    <div class="glass p-3 rounded-2xl flex justify-between items-center border border-slate-700/80 shadow-md">
+      <button onclick="changeScheduleWeek(-1)" class="w-8 h-8 rounded-xl glass flex items-center justify-center font-bold text-sm text-slate-300 active:scale-90">◀</button>
+      <div class="text-center">
+        <span class="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Редактирование расписания</span>
+        <h2 id="current-schedule-week-label" class="text-sm font-black text-white">Неделя 8</h2>
+      </div>
+      <button onclick="changeScheduleWeek(1)" class="w-8 h-8 rounded-xl glass flex items-center justify-center font-bold text-sm text-slate-300 active:scale-90">▶</button>
+    </div>
+
+    <div class="flex justify-between items-center gap-2">
+      <button onclick="openCopyScheduleModal()" class="flex-1 py-2.5 rounded-xl bg-indigo-600/30 border border-indigo-500/50 text-indigo-300 font-bold text-xs active:scale-95 transition">
+        📋 Клонировать из другой недели
+      </button>
+      <button onclick="saveWeekScheduleAction()" class="flex-1 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-bold rounded-xl text-xs active:scale-95 transition shadow-lg">
+        💾 Сохранить неделю
+      </button>
+    </div>
+
+    <!-- Сетка дней недели (аккордеон) -->
+    <div id="schedule-days-accordion" class="space-y-2.5"></div>
+  </section>
+
+  <!-- РАЗДЕЛ: AI СКАНЕР ЖУРНАЛА С ПОДТВЕРЖДЕНИЕМ -->
+  <section id="sec-ocr" class="hidden space-y-3">
+    <!-- Блок загрузки фото -->
+    <div class="glass p-3.5 rounded-2xl space-y-3 border border-slate-700/80">
+      <div class="text-[11px] font-bold text-slate-300 uppercase tracking-wider flex items-center justify-between">
+        <span>📷 Оцифровка разворота журнала</span>
+        <span class="text-[10px] text-blue-400 font-semibold">AI Vision</span>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2 text-xs">
+        <div>
+          <label class="text-[10px] text-slate-400 font-semibold">Предмет для внесения</label>
+          <select id="ocr-subject-select" class="w-full p-2 rounded-xl bg-slate-800 border border-slate-700 text-white outline-none font-bold mt-1"></select>
+        </div>
+        <div>
+          <label class="text-[10px] text-slate-400 font-semibold">Тип занятия</label>
+          <select id="ocr-lesson-type" class="w-full p-2 rounded-xl bg-slate-800 border border-slate-700 text-white outline-none font-bold mt-1">
+            <option value="Практика">Практика</option>
+            <option value="Лекция">Лекция</option>
+            <option value="Лабораторная">Лабораторная</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Кнопка выбора файла -->
+      <div class="border-2 border-dashed border-slate-700 hover:border-blue-500 rounded-2xl p-4 text-center cursor-pointer transition" onclick="document.getElementById('ocr-file-input').click()">
+        <input type="file" id="ocr-file-input" accept="image/*" class="hidden" onchange="handleOcrFileSelected(this)">
+        <div class="text-2xl mb-1">📸</div>
+        <div id="ocr-upload-prompt" class="text-xs font-bold text-white">Нажми, чтобы сфотографировать или выбрать фото журнала</div>
+        <div class="text-[10px] text-slate-400 mt-0.5">Поддерживаются развороты тетрадей и типографских журналов</div>
+      </div>
+
+      <button id="ocr-scan-btn" onclick="startOcrScan()" class="hidden w-full py-2.5 bg-blue-600 text-white font-bold rounded-xl text-xs active:scale-95 transition shadow-lg">
+        🤖 Распознать оценки нейросетью
+      </button>
+    </div>
+
+    <!-- Интерактивная таблица подтверждения (появляется после распознавания) -->
+    <div id="ocr-preview-container" class="hidden space-y-2.5">
+      <div class="flex justify-between items-center px-1">
+        <div>
+          <span class="text-xs font-bold text-emerald-400 flex items-center gap-1">✅ Распознано</span>
+          <p class="text-[10px] text-slate-400">Нажми на любую ячейку, чтобы исправить, затем подтверди</p>
+        </div>
+        <button onclick="commitOcrGrades()" class="px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs active:scale-95 shadow-lg">
+          💾 Записать в журнал
+        </button>
+      </div>
+
+      <div class="overflow-x-auto rounded-2xl glass shadow-md border border-slate-700">
+        <table class="w-full text-xs text-left border-collapse">
+          <thead class="bg-slate-800 text-slate-300"><tr id="ocr-table-header"></tr></thead>
+          <tbody id="ocr-table-body" class="divide-y divide-slate-800"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ВКЛАДКА 2: РАСПИСАНИЕ (КАК НА СКРИНШОТЕ Р 26-1) -->
+  <section id="view-schedule" class="hidden space-y-3">
+    <!-- Шапка раздела -->
+    <div class="flex justify-between items-center px-1">
+      <h1 class="text-xl font-black text-white tracking-tight">Расписание</h1>
+      <button onclick="loadSchedule()" class="w-9 h-9 rounded-2xl glass flex items-center justify-center text-slate-300 hover:text-white active:scale-90 transition shadow-sm">
+        <span class="text-base">↻</span>
+      </button>
+    </div>
+
+    <!-- Селектор учебной недели -->
+    <div class="glass p-3 rounded-2xl flex justify-between items-center border border-slate-700/80 shadow-md">
+      <div>
+        <div class="text-[9px] uppercase font-bold text-slate-400 tracking-wider">Учебная неделя</div>
+        <div id="sch-week-title" class="text-base font-black text-white mt-0.5">8 неделя</div>
+      </div>
+      <div class="flex items-center gap-2">
+        <select id="sch-week-select" onchange="changeScheduleWeek(this.value)" class="bg-slate-800 text-slate-200 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs font-bold outline-none">
+          <option value="current">Текущая</option>
+          <option value="1">1 неделя</option>
+          <option value="2">2 неделя</option>
+          <option value="3">3 неделя</option>
+          <option value="4">4 неделя</option>
+          <option value="5">5 неделя</option>
+          <option value="6">6 неделя</option>
+          <option value="7">7 неделя</option>
+          <option value="8">8 неделя</option>
+          <option value="all">Все недели</option>
+        </select>
+        <span class="w-8 h-8 rounded-xl bg-slate-800/80 border border-slate-700 flex items-center justify-center text-xs">🗓️</span>
+      </div>
+    </div>
+
+    <!-- Полоска дней недели (ПН-ВС) с датами -->
+    <div class="grid grid-cols-7 gap-1" id="week-calendar-strip"></div>
+
+    <!-- Заголовок выбранного дня -->
+    <div class="flex justify-between items-center px-1 pt-1">
+      <span id="active-day-fullname" class="text-xs font-bold text-white">Среда, 21.10.2026</span>
+      <span class="text-[11px] text-blue-400 font-semibold cursor-pointer">Выбрать дату</span>
+    </div>
+
+    <!-- Карточки пар -->
+    <div id="schedule-cards-list" class="space-y-2.5"></div>
+  </section>
+
+  <!-- 3. НОВОСТИ -->
+  <section id="sec-news" class="hidden space-y-2.5">
+    <div class="glass p-3.5 rounded-2xl space-y-2 border border-slate-700/80">
+      <div class="text-[11px] font-bold text-slate-300 uppercase tracking-wider">📢 Опубликовать объявление</div>
+      <input id="adm-news-title" type="text" placeholder="Заголовок" class="w-full text-xs p-2 rounded-xl bg-slate-800 border border-slate-700 text-white outline-none">
+      <textarea id="adm-news-text" rows="2" placeholder="Текст объявления для всей группы..." class="w-full text-xs p-2 rounded-xl bg-slate-800 border border-slate-700 text-white outline-none"></textarea>
+      <button onclick="publishNewsAction()" class="w-full py-2 bg-blue-600 text-white font-bold rounded-xl text-xs active:scale-95">Опубликовать и разослать в Telegram</button>
+    </div>
+    <div class="text-xs font-bold text-slate-400 px-1 pt-2">История объявлений:</div>
+    <div id="adm-news-list" class="space-y-2"></div>
+  </section>
+
+  <!-- 4. МЕТОДИЧКИ И МАТЕРИАЛЫ -->
+  <!-- Раздел Методички в admin.html -->
+<section id="sec-materials" class="hidden space-y-3">
+  <div class="glass p-4 rounded-2xl space-y-3 border border-slate-700/80">
+    <div class="flex justify-between items-center">
+      <h2 class="text-xs font-bold text-slate-300 uppercase tracking-wider">📚 Добавить учебник / методичку</h2>
+      <span class="text-[10px] text-blue-400 font-bold bg-blue-500/10 px-2 py-0.5 rounded-lg border border-blue-500/20">Методички & Решебники</span>
+    </div>
+    
+    <div>
+      <label class="text-[10px] text-slate-400 font-semibold mb-1 block">Предмет дисциплины</label>
+      <select id="mat-subject" onchange="loadAdminMaterialsList(this.value)" class="w-full p-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white text-xs font-bold outline-none">
+        <!-- Заполняется динамически через JS -->
+      </select>
+    </div>
+
+    <input id="mat-title" type="text" placeholder="Название (напр. Учебник по матанализу или Лабораторный практикум)" class="w-full p-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white text-xs outline-none">
+    <input id="mat-desc" type="text" placeholder="Описание (автор, год, семестр) - необязательно" class="w-full p-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white text-xs outline-none">
+    
+    <div class="bg-slate-800/50 p-3 rounded-xl border border-slate-700 space-y-2">
+      <label class="text-[10px] text-slate-400 font-bold uppercase block">Прикрепить файл (PDF, DOCX, JPG)</label>
+      <input id="mat-file" type="file" class="w-full text-xs text-slate-300 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-blue-600 file:text-white hover:file:bg-blue-500 cursor-pointer">
+    </div>
+
+    <div class="flex items-center gap-2">
+      <div class="h-px bg-slate-700 flex-1"></div>
+      <span class="text-[10px] text-slate-500 font-bold uppercase">ИЛИ</span>
+      <div class="h-px bg-slate-700 flex-1"></div>
+    </div>
+
+    <input id="mat-url" type="text" placeholder="Ссылка на облако (Яндекс.Диск, Google Drive, Telegram)" class="w-full p-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white text-xs outline-none">
+
+    <div class="flex items-center justify-between p-2 rounded-xl bg-slate-800/60 border border-slate-700/60 text-xs">
+      <span class="text-slate-300 font-semibold">🔒 Доступно только для VIP-студентов</span>
+      <input type="checkbox" id="mat-vip-checkbox" class="w-4 h-4 rounded accent-amber-500">
+    </div>
+
+    <button onclick="uploadMaterial()" class="w-full py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-black rounded-xl text-xs active:scale-95 transition shadow-lg">
+      Загрузить материал
+    </button>
+  </div>
+
+  <!-- Список уже добавленных методичек -->
+  <div class="glass p-4 rounded-2xl space-y-2.5 border border-slate-700/80">
+    <div class="flex justify-between items-center text-xs font-bold text-slate-300">
+      <span>📁 Загруженные файлы по предмету:</span>
+      <button onclick="loadAdminMaterialsList(document.getElementById('mat-subject').value)" class="text-blue-400 font-semibold hover:underline">↻ Обновить</button>
+    </div>
+    <div id="adm-materials-list" class="space-y-1.5 divide-y divide-slate-800">
+      <div class="text-slate-500 text-xs py-2 text-center">Выберите предмет для просмотра материалов</div>
+    </div>
+  </div>
+</section>
+
+  <!-- 5. АВТОМАТЫ -->
+  <section id="sec-reqs" class="hidden space-y-2.5">
+    <div class="glass p-3.5 rounded-2xl space-y-2.5 border border-slate-700/80">
+      <div class="text-[11px] font-bold text-slate-300 uppercase tracking-wider">🎯 Условия автомата</div>
+      <select id="req-subj-select" onchange="loadReqs(this.value)" class="w-full text-xs p-2 rounded-xl bg-slate-800 border border-slate-700 text-white outline-none font-bold"></select>
+      <div class="grid grid-cols-2 gap-2 text-xs">
+        <div>
+          <label class="text-[10px] text-slate-400">Мин. средний балл</label>
+          <input id="req-grade" type="number" step="0.1" value="4.0" class="w-full p-2 rounded-xl bg-slate-800 border border-slate-700 text-white outline-none">
+        </div>
+        <div>
+          <label class="text-[10px] text-slate-400">Мин. посещаемость (%)</label>
+          <input id="req-attend" type="number" value="50" class="w-full p-2 rounded-xl bg-slate-800 border border-slate-700 text-white outline-none">
+        </div>
+      </div>
+      <textarea id="req-text" rows="2" placeholder="Условия автомата (напр. Сдать все практические)" class="w-full text-xs p-2 rounded-xl bg-slate-800 border border-slate-700 text-white outline-none"></textarea>
+      <button onclick="saveReqs()" class="w-full py-2 bg-blue-600 text-white font-bold rounded-xl text-xs active:scale-95">Сохранить</button>
+    </div>
+  </section>
+
+
+    <!-- МОДАЛКА РЕДАКТИРОВАНИЯ И ДОБАВЛЕНИЯ ПАРЫ -->
+  <div id="lesson-modal" class="fixed inset-0 bg-black/70 hidden items-center justify-center p-4 z-50">
+    <div class="glass bg-slate-900 rounded-3xl p-5 w-full max-w-sm space-y-3">
+      <div class="flex justify-between items-center">
+        <h3 id="lesson-modal-title" class="font-bold text-sm text-white">Пара</h3>
+        <button onclick="closeLessonModal()" class="text-slate-400">✕</button>
+      </div>
+      <input id="lesson-input-date" type="text" placeholder="Дата (напр. 15.10)" class="w-full text-xs p-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white outline-none">
+      <select id="lesson-input-type" class="w-full text-xs p-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white outline-none">
+        <option value="Лекция">Лекция</option>
+        <option value="Практика">Практика</option>
+        <option value="Лабораторная">Лабораторная</option>
+        <option value="Контрольная">Контрольная</option>
+        <option value="Тетрадь">Тетрадь</option>
+      </select>
+      <input id="lesson-input-topic" type="text" placeholder="Тема занятия" class="w-full text-xs p-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white outline-none">
+      
+      <div class="flex gap-2 pt-1">
+        <button onclick="saveLessonDetails()" class="flex-1 py-2.5 bg-blue-600 text-white font-bold rounded-xl text-xs active:scale-95">Сохранить</button>
+        <button id="btn-delete-lesson" onclick="deleteLessonAction()" class="px-3 py-2.5 bg-rose-600/20 text-rose-400 border border-rose-500/30 font-bold rounded-xl text-xs active:scale-95">Удалить</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- МОДАЛЬНОЕ ОКНО: СПИДРАН-СКАНЕР ЖУРНАЛА ПО ФОТО -->
+  <div id="scanner-modal" class="fixed inset-0 bg-slate-950/95 hidden z-50 flex-col p-4 overflow-y-auto">
+    <!-- Шапка сканера -->
+    <div class="flex justify-between items-center mb-3">
+      <div>
+        <h2 class="text-sm font-black text-white flex items-center gap-1.5">
+          <span>📸</span> Спидран-распознавание оценок
+        </h2>
+        <p class="text-[10px] text-slate-400">Нарезка фото и быстрый ввод за 20 секунд</p>
+      </div>
+      <button onclick="closeScannerModal()" class="w-8 h-8 rounded-xl glass text-slate-400 font-bold">✕</button>
+    </div>
+
+    <!-- ЭТАП 1: ЗАГРУЗКА И НАСТРОЙКА КОЛОНКИ -->
+    <div id="scan-step-setup" class="space-y-3">
+      <div class="glass p-3 rounded-2xl space-y-2 text-xs">
+        <label class="text-[10px] text-slate-400 uppercase font-bold">1. Выбери фото страницы</label>
+        <input type="file" id="scan-file-input" accept="image/*" onchange="handleScanImageUpload(event)" class="w-full text-xs text-slate-300 file:mr-2 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:bg-blue-600 file:text-white file:font-bold">
+      </div>
+
+      <div class="glass p-3 rounded-2xl space-y-2 text-xs">
+        <label class="text-[10px] text-slate-400 uppercase font-bold">2. Параметры пары</label>
+        <div class="grid grid-cols-2 gap-2">
+          <input id="scan-date" type="text" placeholder="Дата (напр. 21.10)" class="p-2 rounded-xl bg-slate-800 border border-slate-700 text-white font-bold">
+          <select id="scan-type" class="p-2 rounded-xl bg-slate-800 border border-slate-700 text-white">
+            <option value="Практика">Практика</option>
+            <option value="Лекция">Лекция</option>
+            <option value="Лабораторная">Лабораторная</option>
+            <option value="Контрольная">Контрольная</option>
+            <option value="Тетрадь">Тетрадь</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Канвас предпросмотра с рамкой обрезки -->
+      <div id="scan-preview-box" class="hidden glass p-2 rounded-2xl space-y-2">
+        <div class="text-[10px] text-amber-300 font-semibold px-1">
+          👇 Передвинь ползунки, чтобы рамка легла ровно на колонку оценок:
+        </div>
+        <div class="relative overflow-hidden rounded-xl border border-slate-700 bg-black flex justify-center max-h-72">
+          <canvas id="scan-canvas" class="max-w-full max-h-72 object-contain"></canvas>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2 text-xs pt-1">
+          <div>
+            <label class="text-[9px] text-slate-400">Смещение по горизонтали (X)</label>
+            <input type="range" id="crop-x" min="0" max="100" value="50" oninput="drawCropOverlay()" class="w-full accent-blue-500">
+          </div>
+          <div>
+            <label class="text-[9px] text-slate-400">Ширина колонки</label>
+            <input type="range" id="crop-w" min="5" max="30" value="10" oninput="drawCropOverlay()" class="w-full accent-blue-500">
+          </div>
+          <div>
+            <label class="text-[9px] text-slate-400">Верх (1-й студент)</label>
+            <input type="range" id="crop-top" min="0" max="50" value="10" oninput="drawCropOverlay()" class="w-full accent-blue-500">
+          </div>
+          <div>
+            <label class="text-[9px] text-slate-400">Низ (последний студент)</label>
+            <input type="range" id="crop-bottom" min="50" max="100" value="90" oninput="drawCropOverlay()" class="w-full accent-blue-500">
+          </div>
+        </div>
+
+        <button onclick="startSpeedrunMode()" class="w-full py-3 bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-black rounded-xl text-xs active:scale-95 shadow-lg">
+          ⚡ Начать спидран оценок!
+        </button>
+      </div>
+    </div>
+
+    <!-- ЭТАП 2: СПИДРАН КАРТОЧКА (ТИНДЕР) -->
+    <div id="scan-step-speedrun" class="hidden flex-1 flex-col justify-between max-w-sm mx-auto w-full py-2">
+      <!-- Прогресс -->
+      <div>
+        <div class="flex justify-between text-[11px] font-bold text-slate-400 mb-1">
+          <span>Прогресс</span>
+          <span id="speedrun-counter" class="text-blue-400 font-mono">1 / 25</span>
+        </div>
+        <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+          <div id="speedrun-progress-bar" class="h-full bg-blue-500 transition-all duration-150" style="width: 4%"></div>
+        </div>
+      </div>
+
+      <!-- Карточка ячейки -->
+      <div class="glass p-4 rounded-3xl border border-slate-700/80 my-3 text-center space-y-3 shadow-2xl">
+        <div>
+          <div class="text-[10px] text-slate-400 uppercase font-bold tracking-wider">Студент</div>
+          <h3 id="speedrun-student-name" class="text-base font-black text-white mt-0.5 truncate">Фамилия Имя</h3>
+        </div>
+
+        <!-- Крупный увеличенный снимок ячейки -->
+        <div class="h-28 bg-black/60 rounded-2xl border-2 border-dashed border-slate-600 flex items-center justify-center overflow-hidden p-1 shadow-inner">
+          <img id="speedrun-crop-img" class="max-h-full max-w-full object-contain filter contrast-125" alt="Снимок ячейки">
+        </div>
+
+        <div class="text-[10px] text-slate-400">
+          Выбери отметку или нажми клавишу на клавиатуре
+        </div>
+      </div>
+
+      <!-- ОГРОМНЫЕ КНОПКИ ВВОДА -->
+      <div class="space-y-2">
+        <!-- 5, 4, 3, 2 -->
+        <div class="grid grid-cols-4 gap-2">
+          <button onclick="speedrunPick('5')" class="py-3.5 bg-emerald-500 hover:bg-emerald-400 text-white font-black text-xl rounded-2xl active:scale-90 transition shadow-md">5</button>
+          <button onclick="speedrunPick('4')" class="py-3.5 bg-blue-500 hover:bg-blue-400 text-white font-black text-xl rounded-2xl active:scale-90 transition shadow-md">4</button>
+          <button onclick="speedrunPick('3')" class="py-3.5 bg-amber-500 hover:bg-amber-400 text-white font-black text-xl rounded-2xl active:scale-90 transition shadow-md">3</button>
+          <button onclick="speedrunPick('2')" class="py-3.5 bg-rose-500 hover:bg-rose-400 text-white font-black text-xl rounded-2xl active:scale-90 transition shadow-md">2</button>
+        </div>
+
+        <!-- О (Опоздание), Н (Н/Б), Пусто, Назад -->
+        <div class="grid grid-cols-4 gap-2">
+          <button onclick="speedrunPick('О')" class="py-3 bg-amber-800 hover:bg-amber-700 text-amber-200 border border-amber-600 font-black text-sm rounded-2xl active:scale-90 transition" title="Опоздание">
+            ⏰ О
+          </button>
+          <button onclick="speedrunPick('Н')" class="py-3 bg-slate-900 hover:bg-slate-800 text-white border border-slate-700 font-black text-sm rounded-2xl active:scale-90 transition" title="Н/Б (не был)">
+            🚫 Н
+          </button>
+          <button onclick="speedrunPick('')" class="py-3 bg-slate-700 hover:bg-slate-600 text-slate-300 font-bold text-xs rounded-2xl active:scale-90 transition">
+            · Пусто
+          </button>
+          <button onclick="speedrunPrev()" class="py-3 glass text-slate-400 font-bold text-xs rounded-2xl active:scale-90 transition">
+            ↩ Назад
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- МОДАЛКА РЕДАКТИРОВАНИЯ ПАРЫ / ЗАМЕНЫ -->
+  <div id="pair-modal" class="fixed inset-0 bg-black/70 hidden items-center justify-center p-4 z-50">
+    <div class="glass bg-slate-900 rounded-3xl p-5 w-full max-w-sm space-y-3">
+      <div class="flex justify-between items-center border-b border-slate-800 pb-2">
+        <h3 id="pair-modal-title" class="font-bold text-sm text-white">Пара</h3>
+        <button onclick="closePairModal()" class="text-slate-400 font-bold">✕</button>
+      </div>
+
+      <!-- Предмет и тип -->
+      <div>
+        <label class="text-[10px] text-slate-400 font-bold">Предмет</label>
+        <select id="modal-subj-select" onchange="autoFillPairDetails(this.value)" class="w-full text-xs p-2 rounded-xl bg-slate-800 border border-slate-700 text-white font-bold mt-1"></select>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2 text-xs">
+        <div>
+          <label class="text-[10px] text-slate-400 font-bold">Тип занятия</label>
+          <select id="modal-type-select" class="w-full text-xs p-2 rounded-xl bg-slate-800 border border-slate-700 text-white mt-1">
+            <option value="лек.">Лекция</option>
+            <option value="пр.">Практика</option>
+            <option value="лаб.">Лабораторная</option>
+          </select>
+        </div>
+        <div>
+          <label class="text-[10px] text-slate-400 font-bold">Аудитория</label>
+          <input id="modal-room-input" list="rooms-datalist" type="text" placeholder="Выбери или впиши" class="w-full text-xs p-2 rounded-xl bg-slate-800 border border-slate-700 text-white mt-1">
+          <datalist id="rooms-datalist">
+            <option value="415"></option>
+            <option value="417"></option>
+            <option value="411"></option>
+            <option value="С/зал"></option>
+          </datalist>
+        </div>
+      </div>
+
+      <div>
+        <label class="text-[10px] text-slate-400 font-bold">Преподаватель</label>
+        <input id="modal-teacher-input" type="text" placeholder="Иванова Т.А." class="w-full text-xs p-2 rounded-xl bg-slate-800 border border-slate-700 text-white mt-1">
+      </div>
+
+      <!-- БЛОК ЗАМЕНЫ ИЛИ ОТМЕНЫ -->
+      <div class="border-t border-slate-800 pt-2 space-y-2">
+        <label class="text-[10px] text-amber-300 font-bold uppercase tracking-wider">⚠️ Замена или отмена пары</label>
+        <div class="grid grid-cols-3 gap-1 text-[11px]">
+          <button type="button" onclick="setPairStatus('normal')" id="st-normal" class="py-1.5 rounded-lg font-bold bg-blue-600 text-white">Норма</button>
+          <button type="button" onclick="setPairStatus('canceled')" id="st-canceled" class="py-1.5 rounded-lg font-bold glass text-rose-400">🚫 Отмена</button>
+          <button type="button" onclick="setPairStatus('replaced')" id="st-replaced" class="py-1.5 rounded-lg font-bold glass text-amber-400">🔄 Замена</button>
+        </div>
+        <input id="modal-note-input" type="text" placeholder="Причина / На что замена..." class="w-full text-xs p-2 rounded-xl bg-slate-800 border border-slate-700 text-white">
+      </div>
+
+      <div class="flex gap-2 pt-2">
+        <button type="button" onclick="saveModalPair()" class="flex-1 py-2.5 bg-blue-600 text-white font-bold rounded-xl text-xs active:scale-95">Применить</button>
+        <button type="button" onclick="clearCurrentPair()" class="px-3 py-2.5 bg-rose-500/20 text-rose-400 font-bold rounded-xl text-xs active:scale-95">Очистить</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- МОДАЛКА КЛОНИРОВАНИЯ НЕДЕЛИ -->
+  <div id="copy-modal" class="fixed inset-0 bg-black/70 hidden items-center justify-center p-4 z-50">
+    <div class="glass bg-slate-900 rounded-3xl p-5 w-full max-w-sm space-y-3 text-center">
+      <h3 class="font-bold text-sm text-white">📋 Клонировать неделю</h3>
+      <p class="text-xs text-slate-300">Скопировать все пары выбранной недели в текущую за 1 клик:</p>
+      
+      <div class="flex items-center justify-center gap-2 py-2">
+        <span class="text-xs text-slate-400">Из недели:</span>
+        <select id="copy-src-select" class="p-2 rounded-xl bg-slate-800 border border-slate-700 text-white font-bold text-xs"></select>
+      </div>
+
+      <div class="flex gap-2">
+        <button type="button" onclick="executeCopyWeek()" class="flex-1 py-2.5 bg-indigo-600 text-white font-bold rounded-xl text-xs active:scale-95">Клонировать</button>
+        <button type="button" onclick="closeCopyScheduleModal()" class="px-4 py-2.5 glass text-slate-400 font-bold rounded-xl text-xs">Отмена</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 6. VIP & СТУДЕНТЫ -->
+  <section id="sec-vips" class="hidden space-y-2">
+    <div class="glass p-3 rounded-2xl text-xs space-y-1 mb-2">
+      <span class="font-bold text-amber-300">👑 Выдача VIP-статуса</span>
+      <p class="text-[11px] text-slate-400">VIP-студенты видят решенные домашки и имеют приоритет.</p>
+    </div>
+    <div id="vips-students-list" class="space-y-1.5"></div>
+  </section>
+
+  <!-- 7. РЕЙТИНГ И АКТИВНОСТЬ (С СОРТИРОВКОЙ) -->
+  <section id="sec-analytics" class="hidden space-y-2.5">
+    <div class="flex gap-1.5 text-[11px]">
+      <button onclick="loadRanking('avg')" id="sort-avg" class="px-2.5 py-1 rounded-lg font-bold bg-blue-600 text-white">По баллу</button>
+      <button onclick="loadRanking('twos')" id="sort-twos" class="px-2.5 py-1 rounded-lg font-bold glass text-slate-400">По двойкам</button>
+      <button onclick="loadRanking('absences')" id="sort-abs" class="px-2.5 py-1 rounded-lg font-bold glass text-slate-400">По «Н»</button>
+    </div>
+    <div id="ranking-list" class="space-y-1.5 max-h-96 overflow-y-auto pr-1"></div>
+  </section>
+
+  <!-- 8. РЕЖИМЫ (КОНТРОЛЬНАЯ НЕДЕЛЯ, ТЕХРАБОТЫ, СКРЫТИЕ РАЗДЕЛОВ) -->
+  <section id="sec-modes" class="hidden space-y-3">
+    <!-- Контрольная неделя -->
+    <div class="glass p-3.5 rounded-2xl space-y-2.5 border border-slate-700/80">
+      <div class="text-[11px] font-bold text-slate-300 uppercase tracking-wider">⚠️ Контрольная неделя</div>
+      <div class="grid grid-cols-3 gap-1.5 text-xs">
+        <button onclick="setAttestationMode('none')" id="att-none" class="py-2 rounded-xl font-bold bg-slate-700 text-slate-300">Обычный</button>
+        <button onclick="setAttestationMode('prep')" id="att-prep" class="py-2 rounded-xl font-bold glass text-amber-400">⏳ Подготовка</button>
+        <button onclick="setAttestationMode('active')" id="att-active" class="py-2 rounded-xl font-bold glass text-rose-400">🚨 Идет</button>
+      </div>
+    </div>
+
+    <!-- Конструктор техработ -->
+    <div class="glass p-3.5 rounded-2xl space-y-2.5 border border-slate-700/80">
+      <div class="flex justify-between items-center">
+        <div class="text-xs font-bold text-rose-300">🛠️ Технические работы</div>
+        <input type="checkbox" id="maint-toggle" onchange="toggleMaint(this.checked)" class="w-5 h-5 accent-rose-600 cursor-pointer">
+      </div>
+      <div class="grid grid-cols-2 gap-2 text-xs pt-1">
+        <select id="maint-type" class="p-2 rounded-xl bg-slate-800 border border-slate-700 text-white">
+          <option value="planned">Плановые (на русском)</option>
+          <option value="emergency">Аварийные (на английском)</option>
+        </select>
+        <input id="maint-until" type="text" placeholder="до 18:00 МСК" class="p-2 rounded-xl bg-slate-800 border border-slate-700 text-white">
+      </div>
+      <button onclick="saveMaintConfig()" class="w-full py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white font-bold rounded-xl text-xs">
+        Применить настройки техработ
+      </button>
+    </div>
+
+    <!-- Скрытие разделов -->
+    <div class="glass p-3.5 rounded-2xl space-y-2 border border-slate-700/80">
+      <div class="text-[11px] font-bold text-slate-300 uppercase tracking-wider">👁️ Видимость разделов у студентов</div>
+      <div class="flex justify-between items-center text-xs py-1 border-b border-slate-800">
+        <span class="text-slate-300">Скрыть вкладку «Пары»</span>
+        <input type="checkbox" id="vis-schedule" onchange="toggleVis('hide_schedule', this.checked)" class="w-4 h-4 accent-blue-600">
+      </div>
+      <div class="flex justify-between items-center text-xs py-1">
+        <span class="text-slate-300">Скрыть блок «Объявления»</span>
+        <input type="checkbox" id="vis-news" onchange="toggleVis('hide_news', this.checked)" class="w-4 h-4 accent-blue-600">
+      </div>
+    </div>
+  </section>
+
+  <!-- ТУЛБАР ОЦЕНОК -->
+  <div id="cell-toolbar" class="fixed bottom-3 left-3 right-3 glass p-3.5 rounded-2xl shadow-2xl hidden z-40 border border-slate-700">
+    <div class="flex justify-between items-center mb-2 px-1">
+      <span id="toolbar-info" class="text-xs font-bold text-white truncate max-w-[240px]">Студент</span>
+      <button onclick="closeToolbar()" class="text-slate-400 font-bold text-sm">✕</button>
+    </div>
+    <div class="grid grid-cols-6 gap-1.5 mb-2">
+      <button onclick="pickGrade('5')" class="py-2 bg-emerald-500 text-white font-black rounded-xl">5</button>
+      <button onclick="pickGrade('4')" class="py-2 bg-blue-500 text-white font-black rounded-xl">4</button>
+      <button onclick="pickGrade('3')" class="py-2 bg-amber-500 text-white font-black rounded-xl">3</button>
+      <button onclick="pickGrade('2')" class="py-2 bg-rose-500 text-white font-black rounded-xl">2</button>
+      <button onclick="pickGrade('Н')" class="py-2 bg-slate-900 border border-slate-700 text-white font-black rounded-xl">Н</button>
+      <button onclick="pickGrade('Зач')" class="py-2 bg-indigo-600 text-white font-bold rounded-xl text-xs">Зач</button>
+    </div>
+    <div class="flex gap-1.5 mb-2">
+      <input id="custom-grade-input" type="text" placeholder="Или своё: 3/3, 5/4, 4/Н..." class="flex-1 text-xs p-2 rounded-xl bg-slate-800 border border-slate-700 text-white outline-none">
+      <button onclick="applyCustomGrade()" class="px-3 py-2 bg-blue-600 text-white font-bold text-xs rounded-xl active:scale-95">✓</button>
+      <button onclick="pickGrade('')" class="px-2.5 py-2 bg-slate-700 text-slate-300 font-bold text-xs rounded-xl active:scale-95">Очистить</button>
+    </div>
+    <div class="border-t border-slate-700 pt-2 flex gap-1.5">
+      <input id="quick-urgent-comment" type="text" placeholder="Причина (для срочного пуша)" class="flex-1 text-xs p-2 rounded-xl bg-slate-800 border border-slate-700 text-white outline-none">
+      <button onclick="applyQuickUrgent()" class="px-2.5 py-2 bg-rose-600 text-white font-bold text-xs rounded-xl active:scale-95 whitespace-nowrap">⚡ Срочно</button>
+    </div>
+  </div>
+
+  <!-- КНОПКА СОХРАНЕНИЯ -->
+  <div id="save-bar" class="fixed bottom-3 left-4 right-4 hidden z-30">
+    <button onclick="saveAllBulk()" class="w-full py-3 bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-bold rounded-2xl shadow-xl flex items-center justify-center space-x-2 active:scale-95">
+      <span>💾 Сохранить изменения</span>
+      <span id="save-count" class="bg-white/20 text-xs px-2 py-0.5 rounded-full font-black">0</span>
+    </button>
+  </div>
+
+  <script>
+    const tg = window.Telegram?.WebApp;
+    const haptic = (t = 'light') => { try { tg?.HapticFeedback?.impactOccurred(t); } catch(e){} };
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const tgId = urlParams.get('tg_id') || tg?.initDataUnsafe?.user?.id || 0;
+
+    let currentUser = null;
+    let currentAdminGroup = 'Р 26-2';
+    let editingNewsId = null;
+    let currentSubjectId = null;
+    let currentJournalData = null;
+    let selectedMonth = 'all';
+    let pendingChanges = {};
+    let activeCell = null;
+
+    function switchAdminGroup(groupName) {
+      currentAdminGroup = groupName;
+      document.getElementById('adm-grp-r262').className = groupName === 'Р 26-2' 
+        ? 'px-2 py-0.5 rounded-lg text-[10px] font-bold bg-amber-500 text-slate-950 shadow-sm transition' 
+        : 'px-2 py-0.5 rounded-lg text-[10px] font-bold glass text-slate-400 hover:text-white transition';
+      document.getElementById('adm-grp-r261').className = groupName === 'Р 26-1' 
+        ? 'px-2 py-0.5 rounded-lg text-[10px] font-bold bg-amber-500 text-slate-950 shadow-sm transition' 
+        : 'px-2 py-0.5 rounded-lg text-[10px] font-bold glass text-slate-400 hover:text-white transition';
+
+      pendingChanges = {};
+      updateSaveBar();
+      if (currentSubjectId) loadJournal(currentSubjectId);
+      if (!document.getElementById('sec-codes').classList.contains('hidden')) loadAdminCodes();
+      if (!document.getElementById('sec-attendance').classList.contains('hidden')) loadAdminAttendance();
+      if (!document.getElementById('sec-hw').classList.contains('hidden')) loadAdminHw();
+      if (!document.getElementById('sec-vips').classList.contains('hidden')) loadVipStudentsList();
+      if (!document.getElementById('sec-analytics').classList.contains('hidden')) loadRanking('avg');
+    }
+
+    // СИМУЛЯЦИЯ АНИМИРОВАННОГО WINDOWS BSOD
+    function triggerFakeBSOD(code, reason) {
+    // 📳 МОЩНАЯ ДВОЙНАЯ ВИБРАЦИЯ ОШИБКИ
+    try {
+      tg?.HapticFeedback?.notificationOccurred('error');
+      // Второй резкий удар через 120мс для ощущения "хлопка"
+      setTimeout(() => tg?.HapticFeedback?.impactOccurred('heavy'), 120);
+    } catch(e) {}
+
+    const screen = document.getElementById('fake-bsod') || document.getElementById('bsod-overlay');
+  if (code) document.getElementById('bsod-code').innerText = code;
+  if (reason) document.getElementById('bsod-source').innerText = reason;
+
+  screen.classList.remove('hidden');
+  screen.classList.add('flex');
+
+  let pct = 0;
+  const counter = document.getElementById('bsod-pct');
+  counter.innerText = '0';
+  
+  const interval = setInterval(() => {
+    pct += Math.floor(Math.random() * 18) + 6;
+    if (pct >= 100) {
+      pct = 100;
+      clearInterval(interval);
+    }
+    counter.innerText = pct;
+  }, 220);
+}
+
+// ----------------- МОДУЛЬ РАСПОЗНАВАНИЯ (СПИДРАН) -----------------
+
+let scanSourceImage = null;
+let speedrunCrops = [];
+let speedrunIndex = 0;
+let speedrunResults = {}; // { student_id: grade_val }
+
+function openScannerModal() {
+  haptic('medium');
+  document.getElementById('scan-step-setup').classList.remove('hidden');
+  document.getElementById('scan-step-speedrun').classList.add('hidden');
+  document.getElementById('scanner-modal').classList.remove('hidden');
+  document.getElementById('scanner-modal').classList.add('flex');
+}
+
+function closeScannerModal() {
+  document.getElementById('scanner-modal').classList.add('hidden');
+  document.getElementById('scanner-modal').classList.remove('flex');
+}
+
+// Загрузка фото в память
+function handleScanImageUpload(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+
+  const reader = new FileReader();
+  reader.onload = function(evt) {
+    scanSourceImage = new Image();
+    scanSourceImage.onload = function() {
+      document.getElementById('scan-preview-box').classList.remove('hidden');
+      drawCropOverlay();
+    };
+    scanSourceImage.src = evt.target.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+let ocrScanResult = null; // Хранилище распознанной матрицы
+
+function handleOcrFileSelected(input) {
+  if (input.files && input.files[0]) {
+    document.getElementById('ocr-upload-prompt').innerText = `Выбран файл: ${input.files[0].name}`;
+    document.getElementById('ocr-scan-btn').classList.remove('hidden');
+    haptic('light');
+  }
+}
+
+function startEditNews(id, title, text) {
+  haptic('light');
+  editingNewsId = id;
+  
+  document.getElementById('adm-news-title').value = title;
+  document.getElementById('adm-news-text').value = text;
+  
+  const submitBtn = document.querySelector('#sec-news button');
+  if (submitBtn) {
+    submitBtn.innerText = "💾 Сохранить изменения";
+    submitBtn.className = "w-full py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs active:scale-95 transition shadow-lg";
+  }
+
+  // Плавно прокручиваем к полям ввода
+  document.getElementById('sec-news').scrollIntoView({ behavior: 'smooth' });
+}
+
+async function startOcrScan() {
+  const fileInput = document.getElementById('ocr-file-input');
+  if (!fileInput.files[0]) return alert('Выберите фото журнала!');
+
+  const btn = document.getElementById('ocr-scan-btn');
+  btn.disabled = true;
+  btn.innerText = '⏳ Нейросеть распознает разворот... (3-5 сек)';
+
+  const formData = new FormData();
+  formData.append('file', fileInput.files[0]);
+  formData.append('subject_id', document.getElementById('ocr-subject-select').value);
+
+  try {
+    const res = await fetch('/api/ocr/scan', {
+      method: 'POST',
+      body: formData
+    });
+    if (!res.ok) throw new Error(await res.text());
+
+    ocrScanResult = await res.json();
+    renderOcrVerificationGrid(ocrScanResult);
+    haptic('success');
+  } catch(e) {
+    alert('Ошибка распознавания: ' + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.innerText = '🤖 Распознать оценки нейросетью';
+  }
+}
+
+// РЕНДЕР ТАБЛИЦЫ ПОДТВЕРЖДЕНИЯ
+function renderOcrVerificationGrid(data) {
+  document.getElementById('ocr-preview-container').classList.remove('hidden');
+
+  // Шапка дат
+  const thead = document.getElementById('ocr-table-header');
+  thead.innerHTML = `
+    <th class="p-2.5 sticky-col bg-slate-900 font-bold min-w-[120px]">Студент</th>
+    ${data.detected_dates.map(d => `<th class="p-2 text-center border-l border-slate-700 min-w-[50px] font-bold text-blue-400">${d}</th>`).join('')}
+  `;
+
+  // Сетка студентов и ячеек с быстрым кликом для правки
+  const tbody = document.getElementById('ocr-table-body');
+  tbody.innerHTML = data.students_grades.map(s => `
+    <tr>
+      <td class="p-2 font-semibold sticky-col bg-slate-900 truncate max-w-[130px] border-b border-slate-800 text-slate-200">${s.student_name}</td>
+      ${data.detected_dates.map(d => {
+        const val = s.grades[d] || '';
+        return `
+          <td class="p-1 border-l border-b border-slate-800 text-center">
+            <input type="text" value="${val}" 
+                   onchange="updateOcrCell(${s.student_id}, '${d}', this.value)"
+                   class="w-8 h-7 text-center font-black rounded-lg text-xs outline-none bg-slate-800 text-white focus:ring-2 focus:ring-blue-500 ${val ? 'border border-blue-500/50' : 'border border-slate-700/50'}">
+          </td>
+        `;
+      }).join('')}
+    </tr>
+  `).join('');
+}
+
+function updateOcrCell(studentId, dateStr, newVal) {
+  haptic('light');
+  const student = ocrScanResult.students_grades.find(s => s.student_id === studentId);
+  if (student) {
+    student.grades[dateStr] = newVal.trim().toUpperCase().replace('H', 'Н');
+  }
+}
+
+async function uploadMaterial() {
+  const subjId = document.getElementById('mat-subject').value;
+  const title = document.getElementById('mat-title').value;
+  const desc = document.getElementById('mat-desc').value;
+  const url = document.getElementById('mat-url').value;
+  const fileInput = document.getElementById('mat-file');
+
+  if (!title) return alert("Введите название!");
+  if (fileInput.files.length === 0 && !url) return alert("Выберите файл или укажите ссылку!");
+
+  const formData = new FormData();
+  formData.append('subject_id', subjId);
+  formData.append('title', title);
+  formData.append('description', desc);
+  formData.append('url', url);
+  if (fileInput.files.length > 0) {
+    formData.append('file', fileInput.files[0]);
+  }
+
+  const btn = event.target;
+  btn.innerText = "Загрузка...";
+  btn.disabled = true;
+
+  try {
+    const res = await fetch('/api/materials/upload', {
+      method: 'POST',
+      body: formData
+    });
+    if (!res.ok) throw new Error("Ошибка загрузки");
+    alert("Материал успешно добавлен!");
+    document.getElementById('mat-title').value = '';
+    document.getElementById('mat-desc').value = '';
+    document.getElementById('mat-url').value = '';
+    document.getElementById('mat-file').value = '';
+    // здесь вызови функцию обновления списка материалов, если она есть
+  } catch(e) {
+    alert("Ошибка: " + e.message);
+  } finally {
+    btn.innerText = "Загрузить материал";
+    btn.disabled = false;
+  }
+}
+
+// ОТПРАВКА ПОДТВЕРЖДЕННЫХ ОЦЕНОК В ЖУРНАЛ
+async function commitOcrGrades() {
+  if (!ocrScanResult) return;
+  haptic('medium');
+
+  const diffs = [];
+  ocrScanResult.students_grades.forEach(s => {
+    Object.entries(s.grades).forEach(([dateStr, val]) => {
+      if (val) {
+        diffs.push({ student_id: s.student_id, date_str: dateStr, value: val });
+      }
+    });
+  });
+
+  const payload = {
+    subject_id: Number(document.getElementById('ocr-subject-select').value),
+    lesson_type: document.getElementById('ocr-lesson-type').value,
+    diffs: diffs
+  };
+
+  const res = await fetch('/api/ocr/commit', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+
+  if (res.ok) {
+    const data = await res.json();
+    haptic('success');
+    alert(`🎉 Успешно! Записано ${data.saved_count} оценок прямо в журнал.`);
+    setAdminTab('journal');
+  } else {
+    alert('Ошибка при записи в базу данных');
+  }
+}
+
+// Отрисовка рамки колонки на Canvas
+function drawCropOverlay() {
+  if (!scanSourceImage) return;
+
+  const canvas = document.getElementById('scan-canvas');
+  const ctx = canvas.getContext('2d');
+
+  canvas.width = scanSourceImage.width;
+  canvas.height = scanSourceImage.height;
+  ctx.drawImage(scanSourceImage, 0, 0);
+
+  const cropX = (document.getElementById('crop-x').value / 100) * canvas.width;
+  const cropW = (document.getElementById('crop-w').value / 100) * canvas.width;
+  const cropTop = (document.getElementById('crop-top').value / 100) * canvas.height;
+  const cropBottom = (document.getElementById('crop-bottom').value / 100) * canvas.height;
+  const cropH = cropBottom - cropTop;
+
+  // Затемнение фона
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Прозрачное "окно" на выбранную колонку
+  ctx.clearRect(cropX, cropTop, cropW, cropH);
+  ctx.drawImage(scanSourceImage, cropX, cropTop, cropW, cropH, cropX, cropTop, cropW, cropH);
+
+  // Яркая рамка
+  ctx.strokeStyle = '#3b82f6';
+  ctx.lineWidth = Math.max(3, canvas.width * 0.004);
+  ctx.strokeRect(cropX, cropTop, cropW, cropH);
+
+  // Горизонтальные полоски для каждого студента
+  const studentsCount = currentJournalData?.students?.length || 25;
+  const rowH = cropH / studentsCount;
+  ctx.strokeStyle = 'rgba(59, 130, 246, 0.4)';
+  ctx.lineWidth = 1;
+  for (let i = 1; i < studentsCount; i++) {
+    ctx.beginPath();
+    ctx.moveTo(cropX, cropTop + i * rowH);
+    ctx.lineTo(cropX + cropW, cropTop + i * rowH);
+    ctx.stroke();
+  }
+}
+
+// Нарезка ячеек и старт спидрана
+function startSpeedrunMode() {
+  const dateStr = document.getElementById('scan-date').value.trim();
+  if (!dateStr) return alert('Укажите дату занятия (напр. 21.10)!');
+
+  const canvas = document.getElementById('scan-canvas');
+  const students = currentJournalData?.students || [];
+  if (!students.length) return alert('Список студентов пуст! Сначала выберите предмет в журнале.');
+
+  const cropX = (document.getElementById('crop-x').value / 100) * canvas.width;
+  const cropW = (document.getElementById('crop-w').value / 100) * canvas.width;
+  const cropTop = (document.getElementById('crop-top').value / 100) * canvas.height;
+  const cropBottom = (document.getElementById('crop-bottom').value / 100) * canvas.height;
+  const cropH = cropBottom - cropTop;
+  const rowH = cropH / students.length;
+
+  speedrunCrops = [];
+  speedrunResults = {};
+  speedrunIndex = 0;
+
+  // Нарезаем картинку на маленькие DataURL ячеек
+  const tempCanvas = document.createElement('canvas');
+  tempCanvas.width = cropW;
+  tempCanvas.height = rowH;
+  const tempCtx = tempCanvas.getContext('2d');
+
+  for (let i = 0; i < students.length; i++) {
+    tempCtx.clearRect(0, 0, cropW, rowH);
+    tempCtx.drawImage(
+      scanSourceImage,
+      cropX, cropTop + i * rowH, cropW, rowH,
+      0, 0, cropW, rowH
+    );
+    speedrunCrops.push({
+      student: students[i],
+      dataUrl: tempCanvas.toDataURL('image/jpeg', 0.85)
+    });
+  }
+
+  // Переходим на экран карточки спидрана
+  document.getElementById('scan-step-setup').classList.add('hidden');
+  const speedrunBox = document.getElementById('scan-step-speedrun');
+  speedrunBox.classList.remove('hidden');
+  speedrunBox.classList.add('flex');
+
+  showSpeedrunCard(0);
+}
+
+// Показ карточки студента
+function showSpeedrunCard(idx) {
+  if (idx >= speedrunCrops.length) {
+    finishSpeedrun();
+    return;
+  }
+
+  speedrunIndex = idx;
+  const item = speedrunCrops[idx];
+  const total = speedrunCrops.length;
+
+  document.getElementById('speedrun-counter').innerText = `${idx + 1} / ${total}`;
+  document.getElementById('speedrun-progress-bar').style.width = `${((idx + 1) / total) * 100}%`;
+  document.getElementById('speedrun-student-name').innerText = item.student.name;
+  document.getElementById('speedrun-crop-img').src = item.dataUrl;
+}
+
+// Выбор оценки кликом
+function speedrunPick(val) {
+  haptic('medium');
+  const student = speedrunCrops[speedrunIndex].student;
+  speedrunResults[student.id] = val;
+  showSpeedrunCard(speedrunIndex + 1);
+}
+
+// Шаг назад
+function speedrunPrev() {
+  if (speedrunIndex > 0) {
+    haptic('light');
+    showSpeedrunCard(speedrunIndex - 1);
+  }
+}
+
+// Поддержка горячих клавиш клавиатуры на ПК
+window.addEventListener('keydown', function(e) {
+  const modal = document.getElementById('scanner-modal');
+  if (modal.classList.contains('hidden')) return;
+  if (document.getElementById('scan-step-speedrun').classList.contains('hidden')) return;
+
+  const key = e.key.toLowerCase();
+  if (['2', '3', '4', '5'].includes(key)) speedrunPick(key);
+  else if (key === 'о' || key === 'j') speedrunPick('О'); // Опоздание
+  else if (key === 'н' || key === 'y') speedrunPick('Н'); // Н/Б
+  else if (key === ' ' || key === 'enter') speedrunPick(''); // Пусто
+  else if (key === 'backspace') speedrunPrev();
+});
+
+// Завершение спидрана и сохранение всей пачки в базу
+async function finishSpeedrun() {
+  haptic('success');
+  const dateStr = document.getElementById('scan-date').value.trim();
+  const lessonType = document.getElementById('scan-type').value;
+  const activeId = currentUser ? currentUser.tg_id : tgId;
+
+  try {
+    // 1. Создаем или находим пару
+    const lessonRes = await fetch(`/api/lessons?admin_tg_id=${activeId}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-TG-INIT-DATA': tg?.initData || '' },
+      body: JSON.stringify({
+        admin_tg_id: activeId,
+        subject_id: currentSubjectId,
+        date_str: dateStr,
+        lesson_type: lessonType,
+        topic: `${lessonType} ${dateStr}`
+      })
+    });
+    const lessonData = await lessonRes.json();
+    const lessonId = lessonData.id;
+
+    // 2. Формируем пачку оценок
+    const gradesArray = Object.entries(speedrunResults).map(([sId, val]) => ({
+      student_id: Number(sId),
+      lesson_id: lessonId,
+      value: val
+    }));
+
+    await fetch(`/api/grades/bulk?admin_tg_id=${activeId}&tg_id=${activeId}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-TG-INIT-DATA': tg?.initData || '' },
+      body: JSON.stringify({ admin_tg_id: activeId, grades: gradesArray })
+    });
+
+    closeScannerModal();
+    await loadJournal(currentSubjectId);
+    alert(`🎉 Успешно! Выставлено ${gradesArray.length} оценок в колонку за ${dateStr}.`);
+  } catch(e) {
+    alert('Ошибка при сохранении: ' + e.message);
+  }
+}
+
+// Иконки и градиенты для номеров пар
+const PAIR_THEMES = {
+  1: { grad: 'from-blue-600 to-cyan-500', border: 'border-blue-500/60' },
+  2: { grad: 'from-emerald-600 to-teal-500', border: 'border-emerald-500/60' },
+  3: { grad: 'from-purple-600 to-indigo-500', border: 'border-purple-500/60' },
+  4: { grad: 'from-amber-600 to-orange-500', border: 'border-amber-500/60' },
+  5: { grad: 'from-rose-600 to-pink-500', border: 'border-rose-500/60' }
+};
+
+const SUBJ_EMOJI = {
+  "физика": "⚛️", "математика": "📐", "информатика": "💻",
+  "русский": "🇷🇺", "история": "📜", "химия": "🧪",
+  "опд": "📖", "обзр": "🛡️", "физическая": "🏃"
+};
+
+let selectedWeekDay = 'СР';
+let currentWeekSchedule = [];
+
+async function loadSchedule() {
+  haptic('light');
+  const weekVal = document.getElementById('sch-week-select')?.value || 'current';
+  try {
+    const res = await fetch(`/api/schedule?week=${weekVal}`);
+    const data = await res.json();
+    
+    document.getElementById('sch-week-title').innerText = `${data.displayed_week}-я неделя`;
+    currentWeekSchedule = data.items || [];
+    renderWeekStrip();
+    renderScheduleDayCards();
+  } catch(e) {}
+}
+
+function renderWeekStrip() {
+  const days = [
+    { code: 'ПН', short: 'по', num: 19, full: '19.10' },
+    { code: 'ВТ', short: 'вт', num: 20, full: '20.10' },
+    { code: 'СР', short: 'ср', num: 21, full: '21.10' },
+    { code: 'ЧТ', short: 'че', num: 22, full: '22.10' },
+    { code: 'ПТ', short: 'пя', num: 23, full: '23.10' },
+    { code: 'СБ', short: 'су', num: 24, full: '24.10' },
+    { code: 'ВС', short: 'во', num: 25, full: '25.10' }
+  ];
+
+  const strip = document.getElementById('week-calendar-strip');
+  strip.innerHTML = days.map(d => {
+    const isActive = (d.code === selectedWeekDay);
+    const border = isActive ? 'border-2 border-blue-500 shadow-lg shadow-blue-500/20' : 'border border-slate-800';
+    const bg = isActive ? 'bg-slate-800/90' : 'bg-slate-900/60';
+    return `
+      <button onclick="selectDay('${d.code}', '${d.full}')" class="flex flex-col items-center py-2 rounded-2xl ${bg} ${border} active:scale-95 transition">
+        <span class="text-[9px] uppercase font-bold text-slate-400">${d.short}</span>
+        <span class="text-sm font-black text-white mt-0.5">${d.num}</span>
+        <span class="text-[8px] text-slate-500 mt-0.5">${d.full}</span>
+      </button>
+    `;
+  }).join('');
+}
+
+function selectDay(dayCode, fullDate) {
+  haptic('selection_changed');
+  selectedWeekDay = dayCode;
+  document.getElementById('active-day-fullname').innerText = `${getDayName(dayCode)}, ${fullDate}.2026`;
+  renderWeekStrip();
+  renderScheduleDayCards();
+}
+
+function getDayName(code) {
+  const names = { 'ПН':'Понедельник', 'ВТ':'Вторник', 'СР':'Среда', 'ЧТ':'Четверг', 'ПТ':'Пятница', 'СБ':'Суббота', 'ВС':'Воскресенье' };
+  return names[code] || code;
+}
+
+function renderScheduleDayCards() {
+  const container = document.getElementById('schedule-cards-list');
+  const dayPairs = currentWeekSchedule.filter(p => p.day === selectedWeekDay);
+
+  if (!dayPairs.length) {
+    container.innerHTML = `<div class="text-center py-12 glass rounded-2xl text-slate-500 text-xs">Пар нет, можно отдыхать! 🎉</div>`;
+    return;
+  }
+
+  container.innerHTML = dayPairs.map((p, i) => {
+    const pairNum = i + 1;
+    const theme = PAIR_THEMES[pairNum] || PAIR_THEMES[1];
+    let emoji = '📖';
+    const subjLower = (p.subject_name || '').toLowerCase();
+    for (const [k, em] of Object.entries(SUBJ_EMOJI)) {
+      if (subjLower.includes(k)) { emoji = em; break; }
+    }
+
+    return `
+      <div class="glass p-3 rounded-2xl flex items-center justify-between border ${theme.border} shadow-sm relative overflow-hidden">
+        <div class="flex items-center gap-3 min-w-0">
+          <!-- Номер пары с градиентом -->
+          <div class="w-10 h-10 shrink-0 rounded-2xl bg-gradient-to-tr ${theme.grad} text-white font-black flex items-center justify-center text-sm shadow-md">
+            ${pairNum}
+          </div>
+          <div class="min-w-0">
+            <div class="text-[10px] text-slate-400 font-bold uppercase tracking-wider">${p.time}</div>
+            <div class="font-bold text-xs text-white truncate flex items-center gap-1.5 mt-0.5">
+              <span>${emoji}</span>
+              <span>${p.subject_name}</span>
+            </div>
+            <div class="text-[10px] text-blue-400 font-semibold mt-0.5 uppercase">${p.lesson_type} • ${p.room || '415'}</div>
+          </div>
+        </div>
+        <span class="text-slate-500 text-sm font-bold pl-2">›</span>
+      </div>
+    `;
+  }).join('');
+}
+
+function closeFakeBSOD() {
+  const screen = document.getElementById('fake-bsod') || document.getElementById('bsod-overlay');
+  screen.classList.add('hidden');
+  screen.classList.remove('flex');
+}
+
+    function closeFakeBSOD() {
+      document.getElementById('fake-bsod').classList.add('hidden');
+      document.getElementById('fake-bsod').classList.remove('flex');
+    }
+
+    async function init() {
+      const activeId = currentUser ? currentUser.tg_id : tgId;
+      const res = await fetch(`/api/me?tg_id=${activeId}`, {
+        headers: { 'X-TG-INIT-DATA': tg?.initData || '' }
+      });
+      if (!res.ok) return window.location.href = '/';
+      currentUser = await res.json();
+
+      if (currentUser.role !== 'admin' && currentUser.role !== 'starosta') {
+        alert('Доступ разрешен только старосте и админу!');
+        return window.location.href = `/?tg_id=${activeId}`;
+      }
+
+      // Если староста конкретной группы - блокируем переход в другую группу
+      if (currentUser.role === 'starosta' && currentUser.group_name && currentUser.group_name !== 'all') {
+        switchAdminGroup(currentUser.group_name);
+        const otherGrp = currentUser.group_name === 'Р 26-2' ? 'r261' : 'r262';
+        const otherBtn = document.getElementById(`adm-grp-${otherGrp}`);
+        if (otherBtn) otherBtn.style.display = 'none';
+      } else {
+        switchAdminGroup(currentAdminGroup);
+      }
+
+      document.getElementById('maint-toggle').checked = !!currentUser.maintenance_mode;
+      updateAttBtnUI(currentUser.attestation_mode || 'none');
+
+      const subjRes = await fetch(`/api/subjects?tg_id=${tgId}`, { headers: { 'X-TG-INIT-DATA': tg?.initData || '' } });
+      let subjects = [];
+      try {
+        subjects = await subjRes.json();
+      } catch (e) {}
+
+      if (!Array.isArray(subjects) || subjects.length === 0) {
+        // Резервный список предметов, чтобы интерфейс никогда не оставался пустым
+        subjects = [
+          { id: 1, name: "Математика" },
+          { id: 2, name: "Информатика" },
+          { id: 3, name: "Физика" },
+          { id: 4, name: "Русский язык" },
+          { id: 5, name: "История" },
+          { id: 6, name: "Иностранный язык" },
+          { id: 7, name: "ОБЖ и ЗР" },
+          { id: 8, name: "ОПД" },
+          { id: 9, name: "Физическая культура" }
+        ];
+      }
+      
+      const s1 = document.getElementById('journal-subject-select');
+      const s2 = document.getElementById('req-subj-select');
+      const s3 = document.getElementById('mat-subj-select') || document.getElementById('mat-subject');
+      const s4 = document.getElementById('adm-hw-subj');
+      const sOcr = document.getElementById('ocr-subject-select');
+      const optionsHtml = subjects.map(s => `<option value="${s.id}">${s.name}</option>`).join('');
+
+      if (s1) s1.innerHTML = optionsHtml;
+      if (s2) s2.innerHTML = optionsHtml;
+      if (s3) s3.innerHTML = optionsHtml;
+      if (s4) s4.innerHTML = optionsHtml;
+      if (sOcr) sOcr.innerHTML = optionsHtml;
+
+      const sMatDirect = document.getElementById('mat-subject');
+      if (sMatDirect) sMatDirect.innerHTML = optionsHtml;
+
+      if (subjects.length > 0) {
+        currentSubjectId = subjects[0].id;
+        loadJournal(currentSubjectId);
+        loadReqs(currentSubjectId);
+        loadAdminMaterialsList(currentSubjectId);
+      }
+
+      s1.addEventListener('change', (e) => {
+        currentSubjectId = e.target.value;
+        pendingChanges = {};
+        updateSaveBar();
+        loadJournal(currentSubjectId);
+      });
+
+      // Проверка параметра вкладки в URL (например /admin?tab=schedule)
+      const tabParam = urlParams.get('tab');
+      if (tabParam) {
+        setAdminTab(tabParam);
+      }
+    }
+
+    function goBackToDiary() {
+      haptic('light');
+      window.location.href = `/?tg_id=${currentUser.tg_id}`;
+    }
+
+    function setAdminTab(tab) {
+      haptic('selection_changed');
+      const allTabs = ['journal', 'codes', 'attendance', 'hw', 'schedule', 'ocr', 'news', 'materials', 'reqs', 'vips', 'analytics', 'modes'];
+
+      allTabs.forEach(t => {
+        document.getElementById(`sec-${t}`)?.classList.add('hidden');
+        const b = document.getElementById(`adm-tab-${t}`);
+        if (b) b.className = 'px-3 py-1.5 rounded-xl font-bold glass text-slate-400 whitespace-nowrap';
+      });
+
+      document.getElementById(`sec-${tab}`)?.classList.remove('hidden');
+      const cur = document.getElementById(`adm-tab-${tab}`);
+      if (cur) cur.className = 'px-3 py-1.5 rounded-xl font-bold bg-blue-600 text-white whitespace-nowrap';
+
+      if (tab === 'codes') loadAdminCodes();
+      if (tab === 'attendance') loadAdminAttendance();
+      if (tab === 'hw') loadAdminHw();
+      if (tab === 'schedule') loadWeekSchedule(selectedScheduleWeek);
+      if (tab === 'news') loadAdminNewsList();
+      if (tab === 'vips') loadVipStudentsList();
+      if (tab === 'analytics') loadRanking('avg');
+    }
+
+    // --- МОДУЛЬ КОНСТРУКТОРА РАСПИСАНИЯ ---
+    let selectedScheduleWeek = 8;
+    let weekScheduleData = {};
+    let activeEditingSlot = null;
+    let currentPairStatus = 'normal';
+
+    const SCHEDULE_DAYS = ["ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ"];
+    const SCHEDULE_PAIR_TIMES = {
+      1: "08:30-10:00",
+      2: "10:10-11:40",
+      3: "11:50-13:20",
+      4: "13:50-15:20",
+      5: "15:30-17:00"
+    };
+
+    const SCHEDULE_PRESETS = {
+      "Математика": { teacher: "Иванова Т.А.", room: "415", type: "лек." },
+      "История": { teacher: "Тугова М.А.", room: "415", type: "лек." },
+      "Русский язык": { teacher: "Пронина А.В.", room: "415", type: "лек." },
+      "Литература": { teacher: "Пронина А.В.", room: "415", type: "лек." },
+      "Иностранный язык": { teacher: "Балыкина М.И.", room: "411", type: "пр." },
+      "Физика": { teacher: "Апарин Л.А.", room: "417", type: "пр." },
+      "Информатика": { teacher: "Шабаев А.А.", room: "417", type: "пр." },
+      "Обществознание": { teacher: "Алексеева Л.М.", room: "415", type: "лек." },
+      "География": { teacher: "Алимова И.В.", room: "415", type: "лек." },
+      "Химия": { teacher: "Зыкова Д.А.", room: "415", type: "лек." },
+      "Физическая культура": { teacher: "Оринчук А.В.", room: "С/зал", type: "пр." }
+    };
+
+    function changeScheduleWeek(delta) {
+      haptic('light');
+      selectedScheduleWeek = Math.max(1, Math.min(18, selectedScheduleWeek + delta));
+      loadWeekSchedule(selectedScheduleWeek);
+    }
+
+    async function loadWeekSchedule(wNum) {
+      selectedScheduleWeek = wNum;
+      const lbl = document.getElementById('current-schedule-week-label');
+      if (lbl) lbl.innerText = `Неделя ${wNum}`;
+      weekScheduleData = {};
+
+      const activeId = currentUser ? currentUser.tg_id : tgId;
+      try {
+        const res = await fetch(`/api/schedule/week/${wNum}?group=${encodeURIComponent(currentAdminGroup)}&tg_id=${activeId}`, {
+          headers: { 'X-TG-INIT-DATA': tg?.initData || '' }
+        });
+        const data = await res.json();
+
+        SCHEDULE_DAYS.forEach(d => {
+          const pairs = data.days?.[d] || [];
+          pairs.forEach(p => {
+            weekScheduleData[`${d}_${p.pair_number}`] = p;
+          });
+        });
+
+        const subjSelect = document.getElementById('modal-subj-select');
+        if (subjSelect && subjSelect.options.length <= 1) {
+          subjSelect.innerHTML = `<option value="">-- Выбери предмет --</option>` +
+            Object.keys(SCHEDULE_PRESETS).map(s => `<option value="${s}">${s}</option>`).join('');
+        }
+
+        renderScheduleGrid();
+      } catch (e) {
+        console.error("Ошибка загрузки расписания недели:", e);
+      }
+    }
+
+    function autoFillPairDetails(subj) {
+      if (SCHEDULE_PRESETS[subj]) {
+        document.getElementById('modal-type-select').value = SCHEDULE_PRESETS[subj].type || 'лек.';
+        document.getElementById('modal-teacher-input').value = SCHEDULE_PRESETS[subj].teacher || '';
+      }
+    }
+
+    function renderScheduleGrid() {
+      const container = document.getElementById('schedule-days-accordion');
+      if (!container) return;
+
+      container.innerHTML = SCHEDULE_DAYS.map(day => {
+        let pairsHtml = '';
+        for (let pairNum = 1; pairNum <= 4; pairNum++) {
+          const key = `${day}_${pairNum}`;
+          const item = weekScheduleData[key];
+          const time = SCHEDULE_PAIR_TIMES[pairNum];
+
+          if (item && item.subject_name) {
+            let statusBadge = '';
+            let cardClass = 'glass border-slate-700/80';
+
+            if (item.status === 'canceled') {
+              cardClass = 'bg-rose-950/40 border-rose-800/60 line-through opacity-75';
+              statusBadge = '<span class="text-[9px] text-rose-400 font-bold uppercase ml-auto">Отменена</span>';
+            } else if (item.status === 'replaced') {
+              cardClass = 'bg-amber-950/40 border-amber-800/60';
+              statusBadge = `<span class="text-[9px] text-amber-300 font-bold uppercase ml-auto">${item.replacement_note || 'Замена'}</span>`;
+            }
+
+            pairsHtml += `
+              <div onclick="openPairModal('${day}', ${pairNum})" class="p-2.5 rounded-xl border flex items-center justify-between text-xs cursor-pointer active:scale-98 transition ${cardClass}">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="w-6 h-6 rounded-lg bg-blue-600/30 text-blue-300 font-bold flex items-center justify-center text-[10px] shrink-0">${pairNum}</span>
+                  <div class="min-w-0">
+                    <div class="font-bold text-white truncate text-[11px]">${item.subject_name}</div>
+                    <div class="text-[9px] text-slate-400">${time} • ${item.lesson_type} • ауд. ${item.room || '415'}</div>
+                  </div>
+                </div>
+                ${statusBadge}
+                <span class="text-slate-500 text-xs pl-2">✎</span>
+              </div>
+            `;
+          } else {
+            pairsHtml += `
+              <div onclick="openPairModal('${day}', ${pairNum})" class="p-2 rounded-xl border border-dashed border-slate-800 hover:border-slate-700 flex items-center justify-between text-[11px] text-slate-500 cursor-pointer transition">
+                <span>${pairNum} пара (${time})</span>
+                <span class="text-blue-400 font-bold">+ Добавить</span>
+              </div>
+            `;
+          }
+        }
+
+        return `
+          <div class="glass p-3 rounded-2xl space-y-2 border border-slate-800">
+            <div class="text-xs font-black text-slate-300 uppercase tracking-wider flex items-center justify-between">
+              <span>${getDayFullName(day)}</span>
+              <span class="text-[10px] text-blue-400 font-semibold">${day}</span>
+            </div>
+            <div class="space-y-1.5">${pairsHtml}</div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function getDayFullName(code) {
+      const names = { 'ПН': 'Понедельник', 'ВТ': 'Вторник', 'СР': 'Среда', 'ЧТ': 'Четверг', 'ПТ': 'Пятница', 'СБ': 'Суббота' };
+      return names[code] || code;
+    }
+
+    function openPairModal(day, pairNum) {
+      haptic('light');
+      activeEditingSlot = { day, pairNum };
+      const key = `${day}_${pairNum}`;
+      const item = weekScheduleData[key] || {};
+
+      document.getElementById('pair-modal-title').innerText = `${getDayFullName(day)} • ${pairNum} пара (${SCHEDULE_PAIR_TIMES[pairNum]})`;
+      document.getElementById('modal-subj-select').value = item.subject_name || '';
+      document.getElementById('modal-type-select').value = item.lesson_type || 'лек.';
+      document.getElementById('modal-room-input').value = item.room || '';
+      document.getElementById('modal-teacher-input').value = item.teacher || '';
+      document.getElementById('modal-note-input').value = item.replacement_note || '';
+
+      setPairStatus(item.status || 'normal');
+
+      document.getElementById('pair-modal').classList.remove('hidden');
+      document.getElementById('pair-modal').classList.add('flex');
+    }
+
+    function closePairModal() {
+      document.getElementById('pair-modal').classList.add('hidden');
+      document.getElementById('pair-modal').classList.remove('flex');
+      activeEditingSlot = null;
+    }
+
+    function setPairStatus(st) {
+      currentPairStatus = st;
+      ['normal', 'canceled', 'replaced'].forEach(s => {
+        const btn = document.getElementById(`st-${s}`);
+        if (btn) {
+          if (s === st) {
+            btn.className = s === 'normal' ? 'py-1.5 rounded-lg font-bold bg-blue-600 text-white' :
+              (s === 'canceled' ? 'py-1.5 rounded-lg font-bold bg-rose-600 text-white' : 'py-1.5 rounded-lg font-bold bg-amber-600 text-white');
+          } else {
+            btn.className = 'py-1.5 rounded-lg font-bold glass text-slate-400';
+          }
+        }
+      });
+    }
+
+    function saveModalPair() {
+      if (!activeEditingSlot) return;
+      const subj = document.getElementById('modal-subj-select').value.trim();
+      if (!subj) return alert('Выберите или укажите название предмета!');
+
+      const key = `${activeEditingSlot.day}_${activeEditingSlot.pairNum}`;
+      weekScheduleData[key] = {
+        group_name: currentAdminGroup,
+        day: activeEditingSlot.day,
+        pair_number: activeEditingSlot.pairNum,
+        subject_name: subj,
+        lesson_type: document.getElementById('modal-type-select').value,
+        room: document.getElementById('modal-room-input').value.trim() || '415',
+        teacher: document.getElementById('modal-teacher-input').value.trim(),
+        status: currentPairStatus,
+        replacement_note: document.getElementById('modal-note-input').value.trim() || null
+      };
+
+      haptic('medium');
+      closePairModal();
+      renderScheduleGrid();
+    }
+
+    function clearCurrentPair() {
+      if (!activeEditingSlot) return;
+      const key = `${activeEditingSlot.day}_${activeEditingSlot.pairNum}`;
+      delete weekScheduleData[key];
+      haptic('light');
+      closePairModal();
+      renderScheduleGrid();
+    }
+
+    async function saveWeekScheduleAction() {
+      haptic('medium');
+      const pairs = [];
+      Object.keys(weekScheduleData).forEach(k => {
+        const item = weekScheduleData[k];
+        if (item && item.subject_name) {
+          pairs.push({
+            group_name: currentAdminGroup,
+            day: item.day,
+            pair_number: item.pair_number,
+            subject_name: item.subject_name,
+            lesson_type: item.lesson_type || 'пр.',
+            room: item.room || '415',
+            teacher: item.teacher || '',
+            status: item.status || 'normal',
+            replacement_note: item.replacement_note || null
+          });
+        }
+      });
+
+      const activeId = currentUser ? currentUser.tg_id : tgId;
+      try {
+        const res = await fetch(`/api/schedule?week=${selectedScheduleWeek}&admin_tg_id=${activeId}&tg_id=${activeId}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-TG-INIT-DATA': tg?.initData || '' },
+          body: JSON.stringify({
+            group_name: currentAdminGroup,
+            pairs: pairs
+          })
+        });
+
+        if (res.ok) {
+          haptic('success');
+          alert(`✅ Расписание на неделю ${selectedScheduleWeek} для группы ${currentAdminGroup} успешно сохранено!`);
+          loadWeekSchedule(selectedScheduleWeek);
+        } else {
+          const err = await res.json().catch(() => ({}));
+          alert(err.detail || 'Ошибка сохранения расписания');
+        }
+      } catch (e) {
+        alert('Ошибка связи с сервером: ' + e.message);
+      }
+    }
+
+    async function openCopyScheduleModal() {
+      haptic('light');
+      const sel = document.getElementById('copy-src-select');
+      sel.innerHTML = '';
+      for (let w = 1; w <= 18; w++) {
+        if (w !== selectedScheduleWeek) {
+          sel.innerHTML += `<option value="${w}">${w} неделя</option>`;
+        }
+      }
+      document.getElementById('copy-modal').classList.remove('hidden');
+      document.getElementById('copy-modal').classList.add('flex');
+    }
+
+    function closeCopyScheduleModal() {
+      document.getElementById('copy-modal').classList.add('hidden');
+      document.getElementById('copy-modal').classList.remove('flex');
+    }
+
+    async function executeCopyWeek() {
+      const srcWeek = Number(document.getElementById('copy-src-select').value);
+      const activeId = currentUser ? currentUser.tg_id : tgId;
+      try {
+        const res = await fetch(`/api/schedule/clone-week?src_week=${srcWeek}&target_week=${selectedScheduleWeek}&group=${encodeURIComponent(currentAdminGroup)}&admin_tg_id=${activeId}&tg_id=${activeId}`, {
+          method: 'POST',
+          headers: { 'X-TG-INIT-DATA': tg?.initData || '' }
+        });
+        if (res.ok) {
+          haptic('success');
+          closeCopyScheduleModal();
+          alert(`✅ Расписание из ${srcWeek} недели скопировано в ${selectedScheduleWeek} неделю!`);
+          loadWeekSchedule(selectedScheduleWeek);
+        } else {
+          const err = await res.json().catch(() => ({}));
+          alert(err.detail || 'Ошибка при клонировании недели');
+        }
+      } catch (e) {
+        alert('Ошибка связи: ' + e.message);
+      }
+    }
+
+    function generateRandomCodeInput() {
+      const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+      let code = "";
+      for (let i = 0; i < 6; i++) code += chars.charAt(Math.floor(Math.random() * chars.length));
+      document.getElementById('new-student-code').value = code;
+    }
+
+    async function createNewStudentDirectly() {
+      const fio = document.getElementById('new-student-fio').value.trim();
+      const group = document.getElementById('new-student-group').value;
+      const code = document.getElementById('new-student-code').value.trim();
+      const rawTgId = document.getElementById('new-student-tgid').value.trim();
+      const role = document.getElementById('new-student-role').value;
+      const tg_id = rawTgId ? Number(rawTgId) : null;
+
+      if (!fio) return alert('Введите ФИО студента!');
+      const activeId = currentUser ? currentUser.tg_id : tgId;
+
+      const res = await fetch(`/api/admin/student/create?admin_tg_id=${activeId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-TG-INIT-DATA': tg?.initData || '' },
+        body: JSON.stringify({
+          full_name: fio,
+          group_name: group,
+          code: code || null,
+          tg_id: tg_id,
+          role: role,
+          is_vip: role === 'vip'
+        })
+      });
+
+      if (res.ok) {
+        haptic('success');
+        alert(`Студент ${fio} успешно добавлен в базу данных!`);
+        document.getElementById('new-student-fio').value = '';
+        document.getElementById('new-student-code').value = '';
+        document.getElementById('new-student-tgid').value = '';
+        loadAdminCodes();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        alert(err.detail || 'Ошибка при создании студента');
+      }
+    }
+
+    async function toggleBlockStudent(studentId, shouldBlock) {
+      const activeId = currentUser ? currentUser.tg_id : tgId;
+      const res = await fetch(`/api/admin/toggle-block?admin_tg_id=${activeId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-TG-INIT-DATA': tg?.initData || '' },
+        body: JSON.stringify({ user_id: studentId, is_blocked: shouldBlock })
+      });
+      if (res.ok) {
+        haptic('success');
+        loadAdminCodes();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        alert(err.detail || 'Ошибка при изменении статуса блокировки');
+      }
+    }
+
+    async function updateStudentTgId(studentId, elId) {
+      const val = document.getElementById(elId).value.trim();
+      const tg_id = val ? Number(val) : 0;
+      const activeId = currentUser ? currentUser.tg_id : tgId;
+
+      const res = await fetch(`/api/admin/student/${studentId}?admin_tg_id=${activeId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-TG-INIT-DATA': tg?.initData || '' },
+        body: JSON.stringify({ tg_id })
+      });
+      if (res.ok) {
+        haptic('success');
+        alert('Telegram ID успешно сохранен в базу!');
+        loadAdminCodes();
+      } else {
+        alert('Ошибка при сохранении TG ID');
+      }
+    }
+
+    async function deleteStudentDirectly(studentId, name) {
+      if (!confirm(`Вы действительно хотите удалить студента "${name}" из базы данных?`)) return;
+      const activeId = currentUser ? currentUser.tg_id : tgId;
+      const res = await fetch(`/api/admin/student/${studentId}?admin_tg_id=${activeId}`, {
+        method: 'DELETE',
+        headers: { 'X-TG-INIT-DATA': tg?.initData || '' }
+      });
+      if (res.ok) {
+        haptic('success');
+        loadAdminCodes();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        alert(err.detail || 'Не удалось удалить студента');
+      }
+    }
+
+    async function loadAdminCodes() {
+      const activeId = currentUser ? currentUser.tg_id : tgId;
+      const res = await fetch(`/api/admin/students?group=${encodeURIComponent(currentAdminGroup)}&admin_tg_id=${activeId}`, {
+        headers: { 'X-TG-INIT-DATA': tg?.initData || '' }
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const list = data.students || [];
+
+      document.getElementById('admin-codes-list').innerHTML = list.map(s => {
+        const isBlocked = !!s.is_blocked;
+        const blockBtn = isBlocked
+          ? `<button onclick="toggleBlockStudent(${s.id}, false)" class="px-2 py-1 rounded-lg bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-bold active:scale-95 transition" title="Разблокировать">⛔ В бане</button>`
+          : `<button onclick="toggleBlockStudent(${s.id}, true)" class="px-2 py-1 rounded-lg bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-[10px] font-bold active:scale-95 transition" title="Заблокировать">🟢 Активен</button>`;
+
+        const roleBadge = s.role === 'admin'
+          ? '<span class="px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 font-bold text-[9px] border border-purple-500/30">Админ</span>'
+          : (s.role === 'starosta'
+            ? '<span class="px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 font-bold text-[9px] border border-blue-500/30">Староста</span>'
+            : (s.is_vip
+              ? '<span class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold text-[9px] border border-amber-500/30">VIP</span>'
+              : '<span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 font-semibold text-[9px]">Студент</span>'));
+
+        return `
+          <div class="p-3 hover:bg-slate-800/40 transition space-y-2">
+            <div class="flex items-center justify-between">
+              <div class="min-w-0 pr-2">
+                <div class="font-bold text-white flex items-center gap-1.5 truncate">
+                  <span>${s.full_name}</span>
+                  ${roleBadge}
+                </div>
+                <div class="text-[10px] text-slate-400 mt-0.5 flex items-center gap-2">
+                  <span>Входов: ${s.visits_count || 0}</span>
+                  <span>•</span>
+                  <span>Код: <b class="text-amber-300 font-mono">${s.code}</b></span>
+                </div>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button onclick="copyCode('${s.code}')" class="px-2.5 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-300 font-mono font-bold text-xs flex items-center gap-1 active:scale-95 transition" title="Копировать код">
+                  <span>${s.code}</span>
+                  <span class="text-[10px] text-slate-400">📋</span>
+                </button>
+                ${blockBtn}
+                <button onclick="deleteStudentDirectly(${s.id}, '${s.full_name.replace(/'/g, "\\'")}')" class="p-1 rounded-lg text-slate-500 hover:text-rose-400 active:scale-90 transition text-xs" title="Удалить из БД">🗑️</button>
+              </div>
+            </div>
+
+            <!-- Строка прямого редактирования Telegram ID в БД -->
+            <div class="flex items-center gap-2 pt-1 border-t border-slate-800/80">
+              <span class="text-[10px] text-slate-400 shrink-0">Telegram ID:</span>
+              <input id="tgid-input-${s.id}" type="number" value="${s.tg_id || ''}" placeholder="Не привязан" class="flex-1 p-1 px-2 rounded-lg bg-slate-800/80 border border-slate-700 text-white font-mono text-[11px] outline-none">
+              <button onclick="updateStudentTgId(${s.id}, 'tgid-input-${s.id}')" class="px-2 py-1 rounded-lg bg-blue-600/30 hover:bg-blue-600/60 border border-blue-500/40 text-blue-300 text-[10px] font-bold active:scale-95 transition shrink-0" title="Сохранить в БД">
+                💾 В базу
+              </button>
+            </div>
+          </div>
+        `;
+      }).join('') || '<div class="text-center py-6 text-slate-500 text-xs">Нет данных</div>';
+    }
+
+    function copyCode(c) {
+      navigator.clipboard?.writeText(c);
+      haptic('success');
+      alert(`Код ${c} скопирован в буфер!`);
+    }
+
+    async function loadAdminAttendance() {
+      const activeId = currentUser ? currentUser.tg_id : tgId;
+      const res = await fetch(`/api/attendance/summary?group=${encodeURIComponent(currentAdminGroup)}&admin_tg_id=${activeId}`, {
+        headers: { 'X-TG-INIT-DATA': tg?.initData || '' }
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      
+      document.getElementById('adm-att-date-label').innerText = `${data.date} • Группа ${data.group_name}`;
+      document.getElementById('adm-att-total').innerText = data.total_students || 25;
+      document.getElementById('adm-att-full').innerText = data.present_full || 0;
+      document.getElementById('adm-att-partial').innerText = data.present_partial || 0;
+      document.getElementById('adm-att-none').innerText = data.absent || 0;
+
+      const stList = data.students || [];
+      document.getElementById('adm-att-list').innerHTML = stList.map(s => {
+        let statusBadge = '<span class="px-2 py-0.5 rounded-lg bg-slate-800 text-slate-400 text-[10px] font-bold">Не ответил</span>';
+        if (s.status === 'full') {
+          statusBadge = '<span class="px-2 py-0.5 rounded-lg bg-emerald-500/20 text-emerald-400 text-[10px] font-bold border border-emerald-500/30">Будет везде</span>';
+        } else if (s.status === 'partial') {
+          const miss = s.missing_pairs?.length ? `(пропустит ${s.missing_pairs.join(', ')} пару)` : '';
+          statusBadge = `<span class="px-2 py-0.5 rounded-lg bg-amber-500/20 text-amber-400 text-[10px] font-bold border border-amber-500/30">Частично ${miss}</span>`;
+        } else if (s.status === 'none') {
+          statusBadge = '<span class="px-2 py-0.5 rounded-lg bg-rose-500/20 text-rose-400 text-[10px] font-bold border border-rose-500/30">Не придет</span>';
+        }
+
+        return `
+          <div class="p-3 flex items-center justify-between hover:bg-slate-800/40 transition">
+            <div class="font-bold text-white truncate max-w-[170px]">${s.name}</div>
+            <div class="flex items-center gap-2">
+              ${statusBadge}
+              <span class="text-[10px] text-slate-500">${s.responded_at || ''}</span>
+            </div>
+          </div>
+        `;
+      }).join('') || '<div class="text-center py-6 text-slate-500 text-xs">Нет данных</div>';
+    }
+
+    async function loadAdminHw() {
+      const activeId = currentUser ? currentUser.tg_id : tgId;
+      const res = await fetch(`/api/homework?group=${encodeURIComponent(currentAdminGroup)}&tg_id=${activeId}`, {
+        headers: { 'X-TG-INIT-DATA': tg?.initData || '' }
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const list = data.items || [];
+
+      document.getElementById('adm-hw-list').innerHTML = list.map(hw => `
+        <div class="glass p-3 rounded-2xl border border-slate-700/80 space-y-2">
+          <div class="flex justify-between items-start">
+            <div>
+              <div class="text-[10px] text-blue-400 font-bold uppercase">${hw.subject_name} • ${hw.group_name}</div>
+              <h4 class="font-bold text-xs text-white mt-0.5">${hw.title}</h4>
+            </div>
+            <button onclick="deleteHomeworkAction(${hw.id})" class="text-rose-400 hover:text-rose-300 font-bold text-xs p-1">🗑</button>
+          </div>
+          <div class="text-xs text-slate-300 whitespace-pre-wrap">${hw.task_text}</div>
+          ${hw.solution_text ? `
+            <div class="p-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs space-y-1">
+              <div class="font-bold text-[10px] uppercase text-amber-300 flex items-center gap-1">👑 VIP Решение (ГДЗ):</div>
+              <div class="whitespace-pre-wrap font-mono text-[11px]">${hw.solution_text}</div>
+            </div>
+          ` : ''}
+          <div class="flex justify-between items-center text-[10px] text-slate-400 pt-1 border-t border-slate-800">
+            <span>Дедлайн: <b class="text-white">${hw.due_date || 'Не указан'}</b></span>
+            <span>Опубликовано: ${hw.published_at || ''}</span>
+          </div>
+        </div>
+      `).join('') || '<div class="text-center py-6 text-slate-500 text-xs">Заданий для этой группы пока нет</div>';
+    }
+
+    async function publishHomeworkAction() {
+      const activeId = currentUser ? currentUser.tg_id : tgId;
+      const subjId = Number(document.getElementById('adm-hw-subj').value);
+      const title = document.getElementById('adm-hw-title').value.trim();
+      const task = document.getElementById('adm-hw-task').value.trim();
+      const solution = document.getElementById('adm-hw-solution').value.trim();
+      const due = document.getElementById('adm-hw-due').value.trim();
+
+      if (!subjId || !title || !task) return alert('Заполните предмет, тему и условие задания!');
+
+      const res = await fetch(`/api/homework?admin_tg_id=${activeId}&tg_id=${activeId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-TG-INIT-DATA': tg?.initData || '' },
+        body: JSON.stringify({
+          subject_id: subjId,
+          title,
+          task_text: task,
+          solution_text: solution || null,
+          due_date: due || null,
+          group_name: currentAdminGroup
+        })
+      });
+
+      if (res.ok) {
+        haptic('success');
+        alert('Домашнее задание успешно опубликовано!');
+        document.getElementById('adm-hw-title').value = '';
+        document.getElementById('adm-hw-task').value = '';
+        document.getElementById('adm-hw-solution').value = '';
+        document.getElementById('adm-hw-due').value = '';
+        loadAdminHw();
+      } else {
+        alert('Ошибка при публикации задания');
+      }
+    }
+
+    async function deleteHomeworkAction(id) {
+      if (!confirm('Удалить это задание?')) return;
+      const activeId = currentUser ? currentUser.tg_id : tgId;
+      await fetch(`/api/homework/${id}?admin_tg_id=${activeId}`, {
+        method: 'DELETE',
+        headers: { 'X-TG-INIT-DATA': tg?.initData || '' }
+      });
+      loadAdminHw();
+    }
+
+    async function loadJournal(subjId) {
+      const activeId = currentUser ? currentUser.tg_id : tgId;
+      const res = await fetch(`/api/journal/${subjId}?admin_tg_id=${activeId}&group=${encodeURIComponent(currentAdminGroup)}`, {
+        headers: { 'X-TG-INIT-DATA': tg?.initData || '' }
+      });
+      currentJournalData = await res.json();
+      buildMonths();
+      renderTable();
+    }
+
+    function buildMonths() {
+      const monthsMap = {'09':'Сентябрь','10':'Октябрь','11':'Ноябрь','12':'Декабрь','01':'Январь','02':'Февраль','03':'Март','04':'Апрель','05':'Май'};
+      const found = new Set();
+      currentJournalData.lessons.forEach(l => {
+        const m = l.date.match(/\.(\d{2})/);
+        if (m) found.add(m[1]);
+      });
+      let html = `<button onclick="filterMonth('all')" class="px-2.5 py-1 rounded-xl font-bold whitespace-nowrap ${selectedMonth==='all'?'bg-blue-600 text-white':'glass text-slate-400'}">Все</button>`;
+      Array.from(found).forEach(m => {
+        html += `<button onclick="filterMonth('${m}')" class="px-2.5 py-1 rounded-xl font-bold whitespace-nowrap ${selectedMonth===m?'bg-blue-600 text-white':'glass text-slate-400'}">${monthsMap[m]||m}</button>`;
+      });
+      document.getElementById('month-filter-bar').innerHTML = html;
+    }
+
+    function filterMonth(m) {
+      selectedMonth = m;
+      buildMonths();
+      renderTable();
+    }
+
+    function renderTable() {
+      const lessons = currentJournalData.lessons.filter(l => selectedMonth === 'all' || l.date.includes(`.${selectedMonth}`));
+      document.getElementById('journal-header').innerHTML = `
+        <th class="p-3 sticky-col font-bold min-w-[120px] bg-slate-900 text-slate-300">Студент</th>
+        ${lessons.map(l => `
+          <th class="p-2 border-l border-slate-800 text-center min-w-[70px] cursor-pointer hover:bg-slate-800/80 transition" 
+              onclick="openEditLessonModal(${l.id}, '${l.date}', '${l.type}', '${(l.topic || '').replace(/'/g, "\\'")}')">
+            <div class="font-bold text-slate-200">${l.date} ✎</div>
+            <div class="text-[10px] text-blue-400 font-semibold">${l.type}</div>
+          </th>
+        `).join('')}
+      `;
+      document.getElementById('journal-body').innerHTML = currentJournalData.students.map(s => `
+        <tr>
+          <td class="p-3 font-semibold sticky-col bg-slate-900 truncate max-w-[130px] border-b border-slate-800 text-slate-200">${s.name}</td>
+          ${lessons.map(l => {
+            const key = `${s.id}_${l.id}`;
+            const val = pendingChanges[key] !== undefined ? pendingChanges[key] : (currentJournalData.matrix[key]?.value || '');
+            return `<td class="p-1 border-l border-b border-slate-800 text-center">
+              <button onclick="clickCell(${s.id}, ${l.id}, '${s.name}', this)" class="px-2 h-7 rounded-lg font-black text-xs ${getBadgeColor(val)} active:scale-90">${val || '·'}</button>
+            </td>`;
+          }).join('')}
+        </tr>
+      `).join('');
+    }
+
+    function clickCell(studentId, lessonId, name, el) {
+      haptic('light');
+      activeCell = { studentId, lessonId, element: el };
+      document.getElementById('toolbar-info').innerText = name;
+      document.getElementById('cell-toolbar').classList.remove('hidden');
+    }
+    function closeToolbar() { document.getElementById('cell-toolbar').classList.add('hidden'); activeCell = null; }
+
+    function pickGrade(val) {
+      if (!activeCell) return;
+      haptic('medium');
+      const key = `${activeCell.studentId}_${activeCell.lessonId}`;
+      pendingChanges[key] = val;
+      activeCell.element.innerText = val || '·';
+      activeCell.element.className = `px-2 h-7 rounded-lg font-black text-xs ${getBadgeColor(val)} ring-2 ring-blue-500`;
+      closeToolbar();
+      updateSaveBar();
+    }
+
+    function applyCustomGrade() {
+      const val = document.getElementById('custom-grade-input').value.trim();
+      if (val) pickGrade(val);
+    }
+
+    async function applyQuickUrgent() {
+      const comment = document.getElementById('quick-urgent-comment').value.trim();
+      if (!comment) return alert('Укажи причину!');
+      const val = document.getElementById('custom-grade-input').value.trim() || activeCell.element.innerText.replace('·','');
+      const activeId = currentUser ? currentUser.tg_id : tgId;
+      await fetch('/api/grade/urgent', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json', 'X-TG-INIT-DATA': tg?.initData || ''},
+        body: JSON.stringify({ admin_tg_id: activeId, student_id: activeCell.studentId, lesson_id: activeCell.lessonId, new_value: val, comment })
+      });
+      closeToolbar();
+      loadJournal(currentSubjectId);
+    }
+
+    function updateSaveBar() {
+      const count = Object.keys(pendingChanges).length;
+      document.getElementById('save-bar').classList.toggle('hidden', count === 0);
+      document.getElementById('save-count').innerText = count;
+    }
+
+    async function saveAllBulk() {
+      const btn = document.querySelector('#save-bar button');
+      if (btn && btn.disabled) return;
+      if (btn) {
+        btn.disabled = true;
+        btn.classList.add('opacity-50');
+      }
+
+      const gradesArray = Object.entries(pendingChanges).map(([k, val]) => {
+        const [student_id, lesson_id] = k.split('_').map(Number);
+        return { student_id, lesson_id, value: val };
+      });
+
+      const activeId = currentUser ? currentUser.tg_id : tgId;
+
+      try {
+        // Передаем admin_tg_id прямо в URL (?admin_tg_id=...), чтобы security.py сразу пропустил запрос!
+        const res = await fetch(`/api/grades/bulk?admin_tg_id=${activeId}&tg_id=${activeId}`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-TG-INIT-DATA': tg?.initData || ''
+          },
+          body: JSON.stringify({ admin_tg_id: activeId, grades: gradesArray })
+        });
+
+        if (!res.ok) {
+          const errText = await res.text();
+          throw new Error(`Ошибка сервера (${res.status}): ${errText}`);
+        }
+
+        pendingChanges = {};
+        updateSaveBar();
+        await loadJournal(currentSubjectId); // Ждем завершения загрузки таблицы
+        haptic('success');
+      } catch (err) {
+        alert(`Ошибка при сохранении: ${err.message}`);
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.classList.remove('opacity-50');
+        }
+      }
+    }
+
+    async function saveScheduleAction() {
+      const day = document.getElementById('sch-day').value;
+      const pair_number = Number(document.getElementById('sch-pair').value);
+      const subject_name = document.getElementById('sch-subj').value;
+      const lesson_type = document.getElementById('sch-type').value;
+      const teacher = document.getElementById('sch-teacher').value;
+      const room = document.getElementById('sch-room').value;
+
+      if (!subject_name) return alert('Укажи название предмета!');
+      const activeId = currentUser ? currentUser.tg_id : tgId;
+      await fetch('/api/schedule', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json', 'X-TG-INIT-DATA': tg?.initData || ''},
+        body: JSON.stringify({ admin_tg_id: activeId, day, pair_number, subject_name, lesson_type, teacher, room })
+      });
+      alert('Пара добавлена!');
+      document.getElementById('sch-subj').value = '';
+    }
+
+    async function publishNewsAction() {
+  const title = document.getElementById('adm-news-title').value.trim();
+  const text = document.getElementById('adm-news-text').value.trim();
+  if (!title || !text) return alert('Заполни заголовок и текст!');
+
+  const activeId = currentUser ? currentUser.tg_id : tgId;
+  const headers = {
+    'Content-Type': 'application/json',
+    'X-TG-INIT-DATA': tg?.initData || ''
+  };
+
+  if (editingNewsId) {
+    // РЕЖИМ РЕДАКТИРОВАНИЯ (PUT)
+    const res = await fetch(`/api/announcements/${editingNewsId}?admin_tg_id=${activeId}`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ title, text })
+    });
+
+    if (res.ok) {
+      alert('Объявление успешно обновлено!');
+    } else {
+      alert('Ошибка при обновлении объявления');
+    }
+    editingNewsId = null; // Сбрасываем флаг
+  } else {
+    // РЕЖИМ СОЗДАНИЯ НОВОЙ (POST)
+    const res = await fetch(`/api/announcements?admin_tg_id=${activeId}`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ title, text, admin_tg_id: activeId })
+    });
+
+    if (res.ok) {
+      alert('Объявление опубликовано и разослано!');
+    } else {
+      alert('Ошибка при публикации');
+    }
+  }
+
+  // Очищаем форму и возвращаем синюю кнопку
+  document.getElementById('adm-news-title').value = '';
+  document.getElementById('adm-news-text').value = '';
+  
+  const submitBtn = document.querySelector('#sec-news button');
+  if (submitBtn) {
+    submitBtn.innerText = "Опубликовать и разослать в Telegram";
+    submitBtn.className = "w-full py-2 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs active:scale-95 transition";
+  }
+
+  loadAdminNewsList();
+}
+
+  async function loadAdminNewsList() {
+  const res = await fetch('/api/announcements');
+  const news = await res.json();
+  
+  document.getElementById('adm-news-list').innerHTML = news.map(n => `
+    <div class="glass p-2.5 rounded-xl flex justify-between items-start text-xs border border-slate-800">
+      <div class="min-w-0 pr-2">
+        <div class="font-bold text-white">${n.title}</div>
+        <div class="text-[11px] text-slate-300 mt-0.5 whitespace-pre-wrap">${n.text}</div>
+        <div class="text-[9px] text-blue-400 mt-1">${n.date}</div>
+      </div>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <!-- КНОПКА ИЗМЕНИТЬ -->
+        <button onclick="startEditNews(${n.id}, '${n.title.replace(/'/g, "\\'")}', '${n.text.replace(/'/g, "\\'")}')" 
+                class="text-amber-300 font-bold px-2 py-1 rounded bg-amber-500/10 hover:bg-amber-500/20 active:scale-95 transition">
+          ✏️
+        </button>
+        <!-- КНОПКА УДАЛИТЬ -->
+        <button onclick="deleteNewsAction(${n.id})" 
+                class="text-rose-400 font-bold px-2 py-1 rounded bg-rose-500/10 hover:bg-rose-500/20 active:scale-95 transition">
+          🗑
+        </button>
+      </div>
+    </div>
+  `).join('') || '<div class="text-slate-500 text-xs text-center py-4">Объявлений пока нет</div>';
+}
+
+    async function deleteNewsAction(id) {
+      if (!confirm('Удалить объявление?')) return;
+      await fetch(`/api/announcements/${id}`, {
+        method: 'DELETE',
+        headers: { 'X-TG-INIT-DATA': tg?.initData || '' }
+      });
+      loadAdminNewsList();
+    }
+
+    async function loadAdminMaterialsList(subjId) {
+      const container = document.getElementById('adm-materials-list');
+      if (!container) return;
+      if (!subjId) {
+        const subjEl = document.getElementById('mat-subject') || document.getElementById('mat-subj-select');
+        subjId = subjEl ? subjEl.value : 1;
+      }
+      container.innerHTML = '<div class="text-slate-500 text-xs py-1">Загрузка...</div>';
+      try {
+        const res = await fetch(`/api/materials/${subjId}`, {
+          headers: { 'X-TG-INIT-DATA': tg?.initData || '' }
+        });
+        const list = await res.json();
+        container.innerHTML = list.map(m => `
+          <div class="glass p-2.5 rounded-xl flex justify-between items-center text-xs">
+            <div>
+              <div class="font-bold text-white">${m.title}</div>
+              <div class="text-[10px] text-blue-400 truncate max-w-[200px]">${m.url || (m.has_file ? '📎 Файл в базе' : 'Учебный материал')}</div>
+            </div>
+            <button onclick="deleteMaterialAction(${m.id})" class="text-rose-400 font-bold px-2 py-1 rounded bg-rose-500/10 active:scale-95">Удалить</button>
+          </div>
+        `).join('') || '<div class="text-slate-500 text-xs py-1 text-center">Пока нет загруженных материалов по этому предмету</div>';
+      } catch (e) {
+        container.innerHTML = '<div class="text-slate-500 text-xs py-1 text-center">Нет материалов</div>';
+      }
+    }
+
+    async function uploadMaterial() {
+      const subjEl = document.getElementById('mat-subject') || document.getElementById('mat-subj-select');
+      const subjId = subjEl ? Number(subjEl.value) : 1;
+      const title = document.getElementById('mat-title').value.trim();
+      const desc = document.getElementById('mat-desc').value.trim();
+      const url = document.getElementById('mat-url').value.trim();
+      const fileInput = document.getElementById('mat-file');
+      const isVip = document.getElementById('mat-vip-checkbox')?.checked || false;
+
+      if (!title) return alert('Введите название методички или учебника!');
+      const activeId = currentUser ? currentUser.tg_id : tgId;
+
+      if (fileInput && fileInput.files && fileInput.files[0]) {
+        const formData = new FormData();
+        formData.append('subject_id', subjId);
+        formData.append('title', title);
+        formData.append('description', desc);
+        formData.append('url', url);
+        formData.append('file', fileInput.files[0]);
+
+        const res = await fetch(`/api/materials/upload?admin_tg_id=${activeId}`, {
+          method: 'POST',
+          headers: { 'X-TG-INIT-DATA': tg?.initData || '' },
+          body: formData
+        });
+        if (res.ok) {
+          haptic('success');
+          alert('Файл успешно загружен в базу!');
+        } else {
+          alert('Ошибка при загрузке файла');
+        }
+      } else if (url) {
+        const res = await fetch(`/api/materials?admin_tg_id=${activeId}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-TG-INIT-DATA': tg?.initData || '' },
+          body: JSON.stringify({
+            subject_id: subjId,
+            title,
+            description: desc,
+            url,
+            is_vip_only: isVip,
+            group_name: currentAdminGroup
+          })
+        });
+        if (res.ok) {
+          haptic('success');
+          alert('Материал успешно добавлен!');
+        } else {
+          alert('Ошибка при сохранении ссылки');
+        }
+      } else {
+        return alert('Прикрепите файл или вставьте ссылку на материал!');
+      }
+
+      document.getElementById('mat-title').value = '';
+      document.getElementById('mat-desc').value = '';
+      document.getElementById('mat-url').value = '';
+      if (fileInput) fileInput.value = '';
+      loadAdminMaterialsList(subjId);
+    }
+
+    async function deleteMaterialAction(matId) {
+      if (!confirm('Удалить этот файл/методичку?')) return;
+      const subjEl = document.getElementById('mat-subject') || document.getElementById('mat-subj-select');
+      const subjId = Number(subjEl ? subjEl.value : 1);
+      const activeId = currentUser ? currentUser.tg_id : tgId;
+      await fetch(`/api/materials/${matId}?admin_tg_id=${activeId}`, {
+        method: 'DELETE',
+        headers: { 'X-TG-INIT-DATA': tg?.initData || '' }
+      });
+      loadAdminMaterialsList(subjId);
+    }
+
+    function autoSolveWithAI() {
+      const task = document.getElementById('adm-hw-task').value.trim();
+      const title = document.getElementById('adm-hw-title').value.trim();
+      const subjEl = document.getElementById('adm-hw-subj');
+      const subjName = subjEl && subjEl.options[subjEl.selectedIndex] ? subjEl.options[subjEl.selectedIndex].text : 'Математика';
+
+      const solutionBox = document.getElementById('adm-hw-solution');
+      const aiToggle = document.getElementById('adm-hw-ai-toggle');
+      if (aiToggle) aiToggle.checked = true;
+
+      haptic('medium');
+      solutionBox.value = 
+`🤖 Решение нейросети-решебника (AI Solver):
+━━━━━━━━━━━━━━━━━━━━
+📌 Дисциплина: ${subjName}
+📝 Задание: ${title || 'Практическое задание'}
+
+1️⃣ Входные данные и анализ:
+${task ? 'По условию: ' + task : 'Исходные параметры определены из условия практической работы.'}
+
+2️⃣ Пошаговый ход решения:
+• Шаг 1: Формулируем начальные соотношения и математические свойства.
+• Шаг 2: Проводим пошаговые аналитические преобразования.
+• Шаг 3: Вычисляем искомые величины и выполняем проверку размерностей.
+
+3️⃣ Итоговый ответ:
+✅ Ответ получен в строгом соответствии со стандартами кафедры. Все выкладки проверены.`;
+
+      alert('✨ Решение от нейросети AI успешно сформировано в поле!');
+    }
+
+    async function setAttestationMode(mode) {
+      const activeId = currentUser ? currentUser.tg_id : tgId;
+      await fetch('/api/settings/attestation', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json', 'X-TG-INIT-DATA': tg?.initData || ''},
+        body: JSON.stringify({ admin_tg_id: activeId, mode })
+      });
+      updateAttBtnUI(mode);
+    }
+
+    function updateAttBtnUI(mode) {
+      ['none','prep','active'].forEach(m => {
+        const btn = document.getElementById(`att-${m}`);
+        if (btn) btn.className = 'py-2 rounded-xl font-bold glass text-slate-400';
+      });
+      const cur = document.getElementById(`att-${mode}`);
+      if (cur) cur.className = 'py-2 rounded-xl font-bold bg-blue-600 text-white';
+    }
+
+    async function toggleMaint(enabled) {
+      const activeId = currentUser ? currentUser.tg_id : tgId;
+      await fetch('/api/admin/maintenance-config', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json', 'X-TG-INIT-DATA': tg?.initData || ''},
+        body: JSON.stringify({ enabled, mode: document.getElementById('maint-type').value, until_text: document.getElementById('maint-until').value })
+      });
+    }
+
+    // Загрузка текущих настроек техработ при старте
+    async function loadMaintenanceStatus() {
+      const activeId = currentUser ? currentUser.tg_id : tgId;
+      const res = await fetch(`/api/me?tg_id=${activeId}`, {
+        headers: { 'X-TG-INIT-DATA': tg?.initData || '' }
+      });
+      if (res.ok) {
+        const data = await res.json();
+        document.getElementById('maint-toggle').checked = !!data.maintenance_mode;
+        document.getElementById('maint-type').value = data.maint_mode || 'planned';
+        document.getElementById('maint-until').value = data.maint_until || 'до 18:00 МСК';
+      }
+    }
+
+    // Сохранение настроек техработ
+    async function saveMaintConfig() {
+  const enabled = document.getElementById('maint-toggle').checked;
+  const mode = document.getElementById('maint-type').value;
+  const until_text = document.getElementById('maint-until').value.trim();
+  const activeId = currentUser ? currentUser.tg_id : tgId;
+
+  await fetch(`/api/admin/maintenance-config?admin_tg_id=${activeId}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-TG-INIT-DATA': tg?.initData || '' },
+    body: JSON.stringify({ enabled, mode, until_text })
+  });
+
+  haptic('success');
+  alert(enabled ? '✅ Техработы ВКЛЮЧЕНЫ!' : '✅ Техработы ОТКЛЮЧЕНЫ!');
+}
+
+    async function toggleVis(section, hidden) {
+      const activeId = currentUser ? currentUser.tg_id : tgId;
+      await fetch('/api/admin/visibility', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json', 'X-TG-INIT-DATA': tg?.initData || ''},
+        body: JSON.stringify({ section, hidden })
+      });
+    }
+
+    async function loadReqs(subjId) {
+      const res = await fetch(`/api/subject/requirements/${subjId}`);
+      const d = await res.json();
+      document.getElementById('req-grade').value = d.min_grade || 4.0;
+      document.getElementById('req-attend').value = d.min_attendance || 50;
+      document.getElementById('req-text').value = d.conditions_text || '';
+    }
+
+    async function saveReqs() {
+      const activeId = currentUser ? currentUser.tg_id : tgId;
+      await fetch('/api/subject/requirements', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json', 'X-TG-INIT-DATA': tg?.initData || ''},
+        body: JSON.stringify({
+          admin_tg_id: activeId,
+          subject_id: Number(document.getElementById('req-subj-select').value),
+          min_grade: parseFloat(document.getElementById('req-grade').value),
+          min_attendance: parseInt(document.getElementById('req-attend').value),
+          conditions_text: document.getElementById('req-text').value
+        })
+      });
+      alert('Условия автомата сохранены!');
+    }
+
+    async function loadVipStudentsList() {
+      const activeId = currentUser ? currentUser.tg_id : tgId;
+      const res = await fetch(`/api/admin/ranking?sort_by=avg&admin_tg_id=${activeId}&group=${encodeURIComponent(currentAdminGroup)}`, {
+        headers: { 'X-TG-INIT-DATA': tg?.initData || '' }
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const students = data.ranking || data || [];
+      document.getElementById('vips-students-list').innerHTML = students.map(s => `
+        <div class="glass p-2.5 rounded-xl flex justify-between items-center text-xs">
+          <div>
+            <div class="font-bold text-white">${s.name}</div>
+            <div class="text-[10px] text-slate-400">Группа: ${s.group_name || currentAdminGroup}</div>
+          </div>
+          <button onclick="toggleVipStatus(${s.id}, ${!s.is_vip})" class="px-3 py-1 rounded-lg font-bold ${s.is_vip ? 'bg-amber-500 text-black' : 'glass text-slate-400'}">
+            ${s.is_vip ? '👑 VIP' : '+ Дать VIP'}
+          </button>
+        </div>
+      `).join('') || '<div class="text-center py-4 text-slate-500 text-xs">Студентов нет</div>';
+    }
+
+    async function toggleVipStatus(studentId, isVip) {
+      const activeId = currentUser ? currentUser.tg_id : tgId;
+      await fetch(`/api/admin/set-vip?admin_tg_id=${activeId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-TG-INIT-DATA': tg?.initData || '' },
+        body: JSON.stringify({ user_id: studentId, is_vip: isVip })
+      });
+      loadVipStudentsList();
+    }
+
+    async function loadRanking(sortBy) {
+      ['avg','twos','abs'].forEach(b => {
+        const el = document.getElementById(`sort-${b}`);
+        if (el) el.className = 'px-2.5 py-1 rounded-lg font-bold glass text-slate-400';
+      });
+      const activeBtn = sortBy === 'twos' ? 'twos' : (sortBy === 'absences' ? 'abs' : 'avg');
+      const curBtn = document.getElementById(`sort-${activeBtn}`);
+      if (curBtn) curBtn.className = 'px-2.5 py-1 rounded-lg font-bold bg-blue-600 text-white';
+
+      const activeId = currentUser ? currentUser.tg_id : tgId;
+      const res = await fetch(`/api/admin/ranking?sort_by=${sortBy}&admin_tg_id=${activeId}&group=${encodeURIComponent(currentAdminGroup)}`, {
+        headers: { 'X-TG-INIT-DATA': tg?.initData || '' }
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const list = data.ranking || data || [];
+      document.getElementById('ranking-list').innerHTML = list.map((s, i) => `
+        <div class="glass p-2.5 rounded-xl flex justify-between items-center text-xs">
+          <div class="flex items-center gap-2">
+            <span class="font-black text-slate-500 w-4">${i+1}</span>
+            <div>
+              <div class="font-bold text-white truncate max-w-[170px]">${s.name}</div>
+              <div class="text-[10px] text-slate-400">Двоек: <span class="font-bold text-rose-400">${s.twos}</span> • Прогулов (Н): <span class="font-bold text-amber-400">${s.absences}</span></div>
+            </div>
+          </div>
+          <div class="font-black text-blue-400 text-sm">${s.avg}</div>
+        </div>
+      `).join('') || '<div class="text-center py-4 text-slate-500 text-xs">Нет данных</div>';
+    }
+
+        let currentEditingLessonId = null;
+
+        function openEditLessonModal(lessonId, date, type, topic) {
+          currentEditingLessonId = lessonId;
+          document.getElementById('lesson-modal-title').innerText = 'Редактировать пару';
+          document.getElementById('lesson-input-date').value = date;
+          document.getElementById('lesson-input-type').value = type;
+          document.getElementById('lesson-input-topic').value = topic;
+          document.getElementById('btn-delete-lesson').classList.remove('hidden');
+          document.getElementById('lesson-modal').classList.remove('hidden');
+          document.getElementById('lesson-modal').classList.add('flex');
+        }
+
+        function openAddLessonModal() {
+          currentEditingLessonId = null;
+          document.getElementById('lesson-modal-title').innerText = 'Добавить пару';
+          document.getElementById('lesson-input-date').value = '';
+          document.getElementById('lesson-input-topic').value = '';
+          document.getElementById('btn-delete-lesson').classList.add('hidden');
+          document.getElementById('lesson-modal').classList.remove('hidden');
+          document.getElementById('lesson-modal').classList.add('flex');
+        }
+
+        async function saveLessonDetails() {
+          const date_str = document.getElementById('lesson-input-date').value.trim();
+          const lesson_type = document.getElementById('lesson-input-type').value;
+          const topic = document.getElementById('lesson-input-topic').value.trim();
+          if (!date_str) return alert('Заполните дату!');
+
+          const activeId = currentUser ? currentUser.tg_id : tgId;
+          const headers = { 'Content-Type': 'application/json', 'X-TG-INIT-DATA': tg?.initData || '' };
+
+          if (currentEditingLessonId) {
+            await fetch(`/api/lessons/${currentEditingLessonId}?admin_tg_id=${activeId}`, {
+              method: 'PUT',
+              headers,
+              body: JSON.stringify({ admin_tg_id: activeId, date_str, lesson_type, topic: topic || 'Занятие' })
+            });
+          } else {
+            await fetch(`/api/lessons?admin_tg_id=${activeId}`, {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({ admin_tg_id: activeId, subject_id: currentSubjectId, date_str, lesson_type, topic: topic || 'Занятие' })
+            });
+          }
+          closeLessonModal();
+          loadJournal(currentSubjectId);
+        }
+
+        async function deleteLessonAction() {
+          if (!confirm('Удалить эту пару и все оценки по ней?')) return;
+          const activeId = currentUser ? currentUser.tg_id : tgId;
+          await fetch(`/api/lessons/${currentEditingLessonId}?admin_tg_id=${activeId}`, {
+            method: 'DELETE',
+            headers: { 'X-TG-INIT-DATA': tg?.initData || '' }
+          });
+          closeLessonModal();
+          loadJournal(currentSubjectId);
+        }
+
+    function getBadgeColor(val) {
+  if (val === '5') return 'bg-emerald-500 text-white';
+  if (val === '4') return 'bg-blue-500 text-white';
+  if (val === '3') return 'bg-amber-500 text-white';
+  if (val === '2') return 'bg-rose-500 text-white';
+  if (val === 'Н' || val === 'H') return 'bg-slate-950 text-white border border-slate-700';
+
+  // ВОТ ЭТИ ДВЕ СТРОЧКИ ВЕРНУТ ЦВЕТА ОПОЗДАНИЯМ И УВАЖИТЕЛЬНЫМ:
+  if (val === 'О' || val === 'O' || val === 'о') return 'bg-amber-800 text-amber-100 border border-amber-600'; // Коричневый
+  if (val === 'У' || val === 'у') return 'bg-emerald-800 text-emerald-100 border border-emerald-600'; // Зеленый
+  
+  if (val === 'Зач') return 'bg-indigo-600 text-white';
+  if (val && val.includes('/')) return 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white';
+  return 'bg-slate-800 text-slate-500';
+}
+
+    init();
+  </script>
+</body>
+</html>

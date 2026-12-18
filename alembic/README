@@ -1,0 +1,9 @@
+Alembic migrations for diary-bot. Coexists with runtime `_COLUMN_MIGRATIONS`
+(`app/core/database.py`): app startup still applies soft ALTER COLUMN adds.
+
+```bash
+DATABASE_URL='postgresql+asyncpg://…' alembic upgrade head
+DATABASE_URL='…' alembic revision -m "…"
+```
+
+See `docs/encryption.md`.

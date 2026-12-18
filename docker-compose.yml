@@ -1,0 +1,43 @@
+# Локальный Postgres рядом с ботом (быстрые запросы).
+# Зарубежный cold-backup — MIGRATEBASE_URL в .env (бот сам делает pg_restore туда).
+#
+#   npm start   # сам вызовет scripts/ensure_postgres.sh → поднимет db при необходимости
+#   # или вручную:
+#   docker compose up -d db
+#
+# Полный стек (приложение + БД):
+#   docker compose up -d --build
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: infobot
+      POSTGRES_PASSWORD: infobot
+      POSTGRES_DB: diary
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./data/pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U infobot -d diary"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # отдельный сервис db — встроенный Postgres в app выключаем
+      EMBEDDED_POSTGRES: "0"
+      DATABASE_URL: postgresql+asyncpg://infobot:infobot@db:5432/diary
+    ports:
+      - "${PORT:-8000}:8000"
+    volumes:
+      - ./data:/app/data
+    depends_on:
+      db:
+        condition: service_healthy

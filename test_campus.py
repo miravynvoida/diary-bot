@@ -1,0 +1,254 @@
+"""Campus tools: изоляция free/search/materials между потоками.
+Запуск: python3 test_campus.py
+"""
+import os
+import sys
+
+os.environ["BOT_TOKEN"] = "123456:TEST_TOKEN_FOR_CAMPUS"
+os.environ["ADMIN_IDS"] = "8411029132"
+os.environ["USE_SQLITE"] = "1"
+os.environ["CAMPUS_ROOMS"] = "A-101,A-102,B-201"
+os.environ.pop("ALLOW_UNSIGNED_TG_ID", None)
+
+import asyncio
+import hashlib
+import hmac
+import json
+import tempfile
+import time
+from urllib.parse import urlencode
+
+import app.core.config as cfg
+
+cfg.DB_URL = f"sqlite+aiosqlite:///{tempfile.mkdtemp()}/campus_test.db"
+cfg.IS_POSTGRES = False
+cfg.CAMPUS_ROOMS = ["A-101", "A-102", "B-201"]
+
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
+
+from app.core.database import AsyncSessionLocal, init_db_and_migrate
+from app.core.groups import load_registry, stream_id_of
+from app.core.seed_data import seed_initial_data
+from app.models.models import User, Subject, ScheduleItem, SubjectMaterial
+from app.api.student import router as student_router
+from app.api.materials import router as materials_router
+from app.api.admin import router as admin_router
+from app.api.groups import router as groups_router
+from app.api.campus import router as campus_router
+from app.services import campus_schedule as campus
+from app.services import schedule_utils as su
+
+ADMIN = 8411029132
+A_STUD, A_TEACH = 720000001, 720000002
+B_STUD, B_TEACH = 720000011, 720000012
+
+
+def sign(user_id: int) -> dict:
+    data = {
+        "auth_date": str(int(time.time())),
+        "query_id": "AAA",
+        "user": json.dumps({"id": user_id}, separators=(",", ":")),
+    }
+    dcs = "\n".join(f"{k}={v}" for k, v in sorted(data.items()))
+    secret = hmac.new(b"WebAppData", cfg.BOT_TOKEN.encode(), hashlib.sha256).digest()
+    data["hash"] = hmac.new(secret, dcs.encode(), hashlib.sha256).hexdigest()
+    return {"X-Tg-Init-Data": urlencode(data)}
+
+
+async def main():
+    await init_db_and_migrate()
+    async with AsyncSessionLocal() as s:
+        await seed_initial_data(s)
+        await load_registry(s)
+        studs = (
+            await s.execute(select(User).where(User.group_name == "Р 26-1", User.role == "student"))
+        ).scalars().all()
+        studs[0].tg_id = A_STUD
+        t_a = User(
+            full_name="Смирнов Алексей",
+            fio_norm="смирнов алексей",
+            group_name="all",
+            role="teacher",
+            tg_id=A_TEACH,
+            code="TCA001",
+        )
+        s.add(t_a)
+        await s.commit()
+
+    app = FastAPI()
+    for r in (student_router, materials_router, admin_router, groups_router, campus_router):
+        app.include_router(r)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
+        adm = sign(ADMIN)
+
+        r = await c.post("/api/admin/streams", json={"name": "Кампус-поток Б"}, headers=adm)
+        assert r.status_code == 200, r.text
+        stream = r.json()["stream"]
+        tag = stream["shared_tag"]
+        sid_b = stream["id"]
+
+        assert (await c.post("/api/admin/groups", json={"name": "К 1", "stream_id": sid_b}, headers=adm)).status_code == 200
+        assert (await c.post("/api/admin/groups", json={"name": "К 2", "stream_id": sid_b}, headers=adm)).status_code == 200
+        r = await c.post("/api/admin/groups/К 1/students/bulk", json={"names": ["Кузнецов Кирилл"]}, headers=adm)
+        assert r.status_code == 200, r.text
+
+        async with AsyncSessionLocal() as s:
+            await load_registry(s)
+            b1 = (await s.execute(select(User).where(User.group_name == "К 1"))).scalars().first()
+            b1.tg_id = B_STUD
+            t_b = User(
+                full_name="Орлова Ольга",
+                fio_norm="орлова ольга",
+                group_name=tag,
+                role="teacher",
+                tg_id=B_TEACH,
+                code="TCB001",
+            )
+            s.add(t_b)
+            # расписание потока А (Р 26-1) и Б (К 1) на одну дату
+            day = "2026-11-23"  # понедельник
+            s.add(
+                ScheduleItem(
+                    group_name="Р 26-1",
+                    week_num=1,
+                    day="ПН",
+                    date_iso=day,
+                    pair_number=1,
+                    subject_name="Математика",
+                    teacher="Смирнов А.И.",
+                    room="A-101",
+                )
+            )
+            s.add(
+                ScheduleItem(
+                    group_name="К 1",
+                    week_num=1,
+                    day="ПН",
+                    date_iso=day,
+                    pair_number=1,
+                    subject_name="Физика Б",
+                    teacher="Орлова О.В.",
+                    room="A-101",
+                )
+            )
+            s.add(
+                ScheduleItem(
+                    group_name="К 1",
+                    week_num=1,
+                    day="ПН",
+                    date_iso=day,
+                    pair_number=2,
+                    subject_name="Физика Б",
+                    teacher="Орлова О.В.",
+                    room="B-201",
+                )
+            )
+            # предмет для библиотеки потока Б
+            subj = Subject(name="Физика Б", emoji="⚛️", group_name=tag)
+            s.add(subj)
+            await s.flush()
+            s.add(
+                SubjectMaterial(
+                    subject_id=subj.id,
+                    title="Секретный конспект Б",
+                    description="только поток Б",
+                    group_name=tag,
+                    uploaded_by=t_b.id,
+                )
+            )
+            await s.commit()
+            subj_b_id = subj.id
+
+        a_stud, a_teach = sign(A_STUD), sign(A_TEACH)
+        b_stud, b_teach = sign(B_STUD), sign(B_TEACH)
+
+        # --- free rooms: чужой поток недоступен ---
+        r = await c.get("/api/campus/rooms/free", params={"date": day, "pair": 1, "group": "К 1"}, headers=a_teach)
+        assert r.status_code == 403, r.text
+
+        r = await c.get("/api/campus/rooms/free", params={"date": day, "pair": 1}, headers=b_teach)
+        assert r.status_code == 200, r.text
+        free_b = r.json()
+        assert "A-101" in [o["room"] for o in free_b["occupied"]], free_b
+        assert "A-101" not in free_b["free"]
+        assert "text" in free_b and "Свободн" in free_b["text"]
+
+        # поток А: A-101 занята у Р 26-1, но A-102 свободна
+        r = await c.get("/api/campus/rooms/free", params={"date": day, "pair": 1, "group": "Р 26-1"}, headers=a_teach)
+        assert r.status_code == 200, r.text
+        free_a = r.json()
+        assert "A-101" not in free_a["free"]
+        assert "A-102" in free_a["free"]
+
+        # студент потока А не видит пары преподавателя потока Б
+        r = await c.get("/api/campus/teachers/search", params={"q": "Орлова", "week": 1}, headers=a_stud)
+        assert r.status_code == 200, r.text
+        assert r.json()["count"] == 0, r.text
+
+        r = await c.get("/api/campus/teachers/search", params={"q": "Орлова", "week": 1}, headers=b_stud)
+        assert r.status_code == 200 and r.json()["count"] >= 1, r.text
+        assert all(i["group_name"] in ("К 1", "К 2", tag) for i in r.json()["items"]), r.text
+
+        # поиск аудитории: A-101 в потоке Б только К 1
+        r = await c.get("/api/campus/rooms/search", params={"q": "A-101", "week": 1}, headers=b_teach)
+        assert r.status_code == 200, r.text
+        rooms_b = r.json()["items"]
+        assert rooms_b and all(i["group_name"] == "К 1" for i in rooms_b), rooms_b
+
+        r = await c.get("/api/campus/rooms/search", params={"q": "A-101", "week": 1, "group": "К 1"}, headers=a_stud)
+        assert r.status_code == 403
+
+        # неделя группы
+        r = await c.get("/api/campus/groups/К 1/week", params={"week": 1}, headers=b_teach)
+        assert r.status_code == 200 and r.json()["group_name"] == "К 1", r.text
+        assert (await c.get("/api/campus/groups/К 1/week", params={"week": 1}, headers=a_teach)).status_code == 403
+
+        # date_iso перекрывает шаблон: сервис occupancy видит занятую A-101
+        async with AsyncSessionLocal() as s:
+            await load_registry(s)
+            occ = await campus.day_occupancy(s, day, 1, sid_b)
+            assert any(campus.norm_room(o["room"]) == campus.norm_room("A-101") for o in occ), occ
+            # без date_iso на другой день слот шаблона не обязан совпасть — проверяем parse
+            assert su.parse_iso(day).weekday() == 0
+
+        # --- материалы: поиск и upload преподавателя ---
+        r = await c.get("/api/materials/search", params={"q": "Секретный"}, headers=a_stud)
+        assert r.status_code == 200 and r.json()["count"] == 0, r.text
+
+        r = await c.get("/api/materials/search", params={"q": "Секретный"}, headers=b_stud)
+        assert r.status_code == 200 and r.json()["count"] == 1, r.text
+
+        r = await c.post(
+            "/api/materials",
+            json={"subject_id": subj_b_id, "title": "Лекция от Орловой", "group_name": "all"},
+            headers=b_teach,
+        )
+        assert r.status_code == 200, r.text
+        async with AsyncSessionLocal() as s:
+            mats = (
+                await s.execute(
+                    select(SubjectMaterial).where(SubjectMaterial.title == "Лекция от Орловой")
+                )
+            ).scalars().all()
+            assert len(mats) == 1 and mats[0].group_name == tag and mats[0].uploaded_by is not None
+
+        r = await c.get("/api/materials/search", params={"q": "Орловой"}, headers=a_stud)
+        assert r.json()["count"] == 0
+        r = await c.get("/api/materials/search", params={"q": "Орловой"}, headers=b_stud)
+        assert r.json()["count"] >= 1
+
+        # преподаватель А не пишет в поток Б
+        r = await c.post(
+            "/api/materials",
+            json={"subject_id": subj_b_id, "title": "Хак", "group_name": tag},
+            headers=a_teach,
+        )
+        assert r.status_code in (400, 403, 404), r.text
+
+    print("✅ Campus isolation (free/search/teachers/materials) — OK")
+
+
+asyncio.run(main())

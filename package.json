@@ -1,0 +1,13 @@
+{
+  "name": "journal-infobot-vvf",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "ensure:pg": "bash scripts/ensure_postgres.sh",
+    "dev": "bash scripts/ensure_postgres.sh && python3 run.py",
+    "start": "bash scripts/ensure_postgres.sh && python3 run.py",
+    "build": "bash scripts/ensure_postgres.sh && npm run build:site",
+    "build:site": "cd new-site && npm install && npm run build",
+    "dev:site": "cd new-site && npm run dev"
+  }
+}

@@ -1,0 +1,333 @@
+"""Поиск по аудиториям / преподавателям и свободные аудитории по потоку.
+
+Каталог аудиторий = CAMPUS_ROOMS (env / system_settings) ∪ все непустые room из расписания групп потока.
+Занятость слота считается через get_day_lessons по каждой группе (date_iso перекрывает шаблон).
+"""
+from __future__ import annotations
+
+import re
+from datetime import timedelta
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import PAIR_SLOTS, WEEKDAYS_RU
+from app.core.groups import (
+    groups_of_stream,
+    get_stream,
+    is_global_admin,
+    scope_names,
+    stream_id_of,
+    user_stream_id,
+)
+from app.models.models import ScheduleItem, SystemSetting, User
+from app.services import schedule_utils as su
+
+_EMPTY_ROOM = re.compile(r"^[\s\-—–./]*$")
+
+
+def norm_room(s: str | None) -> str:
+    raw = " ".join((s or "").strip().split())
+    if not raw or _EMPTY_ROOM.match(raw):
+        return ""
+    key = raw.casefold().replace("ё", "е")
+    # «Спортивный зал» и его сокращения — одна аудитория «С/зал»
+    for alias in ("спортивный зал", "спортзал", "с/зал", "с/з", "сз"):
+        if key == alias:
+            return "с/зал"
+    return key
+
+
+def display_room(s: str | None) -> str:
+    return " ".join((s or "").strip().split())
+
+
+def _env_campus_rooms() -> list[str]:
+    from app.core.config import CAMPUS_ROOMS
+    return [display_room(x) for x in CAMPUS_ROOMS if display_room(x)]
+
+
+async def _setting_campus_rooms(db: AsyncSession) -> list[str]:
+    row = (await db.execute(select(SystemSetting).where(SystemSetting.key == "campus_rooms"))).scalar_one_or_none()
+    if not row or not row.value:
+        return []
+    return [display_room(x) for x in row.value.split(",") if display_room(x)]
+
+
+def resolve_user_stream_id(user: User, group: str | None = None) -> int:
+    """Поток для campus-запросов. Админ может указать группу/тег; иначе — свой поток."""
+    if group:
+        sid = stream_id_of(group)
+        if sid is None:
+            raise ValueError(f"Неизвестная группа: {group}")
+        if is_global_admin(user):
+            return sid
+        own = user_stream_id(user)
+        if own is not None and own != sid:
+            raise PermissionError("Чужой поток")
+        return sid
+    sid = user_stream_id(user)
+    if sid is None and is_global_admin(user):
+        # админ без group — поток по умолчанию (первый в реестре)
+        from app.core.groups import all_streams
+        streams = all_streams()
+        if not streams:
+            raise ValueError("Нет потоков")
+        return streams[0].id
+    if sid is None:
+        raise PermissionError("Нет потока")
+    return sid
+
+
+async def rooms_catalog(db: AsyncSession, stream_id: int) -> list[str]:
+    groups = groups_of_stream(stream_id)
+    if not groups:
+        return []
+    rows = (
+        await db.execute(
+            select(ScheduleItem.room).where(
+                ScheduleItem.group_name.in_(groups),
+                ScheduleItem.room.is_not(None),
+                ScheduleItem.room != "",
+            )
+        )
+    ).scalars().all()
+    by_norm: dict[str, str] = {}
+    for src in (_env_campus_rooms() + await _setting_campus_rooms(db) + list(rows)):
+        disp = display_room(src)
+        key = norm_room(disp)
+        if not key:
+            continue
+        by_norm.setdefault(key, disp)
+    return sorted(by_norm.values(), key=lambda x: x.casefold())
+
+
+async def day_occupancy(
+    db: AsyncSession, date_iso: str, pair_number: int, stream_id: int
+) -> list[dict]:
+    """Занятые аудитории в слот: [{room, group, subject, teacher, status}, …]."""
+    occupied: list[dict] = []
+    seen: set[str] = set()
+    for group in groups_of_stream(stream_id):
+        lessons = await su.get_day_lessons(db, date_iso, group)
+        for ls in lessons:
+            if ls.pair_number != pair_number:
+                continue
+            if (ls.status or "normal") == "canceled":
+                continue
+            room = display_room(ls.room)
+            key = norm_room(room)
+            if not key:
+                continue
+            if key in seen:
+                # уже занята — дополняем список групп в одной записи
+                for item in occupied:
+                    if norm_room(item["room"]) == key:
+                        if group not in item["groups"]:
+                            item["groups"].append(group)
+                        break
+                continue
+            seen.add(key)
+            occupied.append({
+                "room": room,
+                "groups": [group],
+                "group": group,
+                "subject": ls.subject_name,
+                "teacher": ls.teacher or "",
+                "status": ls.status or "normal",
+                "pair_number": pair_number,
+            })
+    return occupied
+
+
+async def free_rooms(
+    db: AsyncSession, date_iso: str, pair_number: int, stream_id: int
+) -> dict:
+    catalog = await rooms_catalog(db, stream_id)
+    occupied = await day_occupancy(db, date_iso, pair_number, stream_id)
+    busy_keys = {norm_room(o["room"]) for o in occupied}
+    free = [r for r in catalog if norm_room(r) not in busy_keys]
+    st = get_stream(stream_id)
+    start, end = PAIR_SLOTS.get(pair_number, ("?", "?"))
+    return {
+        "date": date_iso,
+        "pair_number": pair_number,
+        "time": f"{start}–{end}",
+        "stream_id": stream_id,
+        "stream_name": st.name if st else "",
+        "catalog_count": len(catalog),
+        "free": free,
+        "occupied": occupied,
+    }
+
+
+def _pair_dict(item: ScheduleItem, *, group: str | None = None, date_iso: str | None = None) -> dict:
+    st, en = su.pair_times(item.pair_number, item.start_time, item.end_time)
+    d_iso = date_iso or item.date_iso
+    weekday = ""
+    if d_iso:
+        try:
+            weekday = WEEKDAYS_RU[su.parse_iso(d_iso).weekday()]
+        except Exception:
+            weekday = item.day or ""
+    else:
+        weekday = item.day or ""
+    return {
+        "id": item.id,
+        "group_name": group or item.group_name,
+        "week_num": item.week_num,
+        "day": weekday,
+        "date_iso": d_iso,
+        "pair_number": item.pair_number,
+        "start_time": st,
+        "end_time": en,
+        "time_str": f"{st}–{en}",
+        "subject_name": item.subject_name,
+        "lesson_type": item.lesson_type,
+        "teacher": item.teacher or "",
+        "room": display_room(item.room),
+        "status": item.status or "normal",
+        "replacement_note": item.replacement_note,
+    }
+
+
+async def find_by_room(
+    db: AsyncSession, room_query: str, stream_id: int, *, week: int | None = None, limit: int = 80
+) -> list[dict]:
+    q = norm_room(room_query)
+    if not q:
+        return []
+    groups = groups_of_stream(stream_id)
+    if not groups:
+        return []
+    stmt = select(ScheduleItem).where(ScheduleItem.group_name.in_(groups), ScheduleItem.room != "")
+    if week is not None:
+        stmt = stmt.where(ScheduleItem.week_num == week)
+    items = (await db.execute(stmt.order_by(ScheduleItem.week_num, ScheduleItem.day, ScheduleItem.pair_number))).scalars().all()
+    out: list[dict] = []
+    for it in items:
+        if (it.status or "normal") == "canceled":
+            continue
+        if q not in norm_room(it.room):
+            continue
+        out.append(_pair_dict(it))
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _teacher_match(haystack: str, needle: str) -> bool:
+    h = " ".join((haystack or "").casefold().replace("ё", "е").split())
+    n = " ".join((needle or "").casefold().replace("ё", "е").split())
+    if not n or len(n) < 2:
+        return False
+    return n in h
+
+
+async def find_by_teacher(
+    db: AsyncSession,
+    name_query: str,
+    stream_id: int,
+    *,
+    week: int | None = None,
+    days_ahead: int | None = 14,
+    limit: int = 100,
+) -> list[dict]:
+    """Пары преподавателя: матч по ScheduleItem.teacher; при days_ahead — разворачиваем дни через get_day_lessons."""
+    q = (name_query or "").strip()
+    if len(q) < 2:
+        return []
+    groups = groups_of_stream(stream_id)
+    if not groups:
+        return []
+
+    # Также подтягиваем ФИО преподавателей из users (role=teacher) своего потока
+    teachers = (await db.execute(select(User).where(User.role == "teacher"))).scalars().all()
+    aliases = {q}
+    for t in teachers:
+        if stream_id_of(t.group_name) != stream_id:
+            continue
+        if _teacher_match(t.full_name, q):
+            aliases.add(t.full_name)
+            parts = (t.full_name or "").split()
+            if parts:
+                aliases.add(parts[0])
+
+    out: list[dict] = []
+    if days_ahead is not None and week is None:
+        today = su.now().date()
+        for i in range(max(1, days_ahead) + 1):
+            d = today + timedelta(days=i)
+            day_iso = su.iso(d)
+            for group in groups:
+                for ls in await su.get_day_lessons(db, day_iso, group):
+                    if (ls.status or "normal") == "canceled":
+                        continue
+                    if not any(_teacher_match(ls.teacher, a) for a in aliases):
+                        continue
+                    out.append(_pair_dict(ls, group=group, date_iso=day_iso))
+                    if len(out) >= limit:
+                        return out
+        return out
+
+    stmt = select(ScheduleItem).where(ScheduleItem.group_name.in_(groups))
+    if week is not None:
+        stmt = stmt.where(ScheduleItem.week_num == week)
+    items = (await db.execute(stmt.order_by(ScheduleItem.week_num, ScheduleItem.day, ScheduleItem.pair_number))).scalars().all()
+    for it in items:
+        if (it.status or "normal") == "canceled":
+            continue
+        if not any(_teacher_match(it.teacher, a) for a in aliases):
+            continue
+        out.append(_pair_dict(it))
+        if len(out) >= limit:
+            break
+    return out
+
+
+async def group_week_schedule(db: AsyncSession, group: str, week: int) -> dict:
+    """Неделя группы в формате, удобном для TeacherPortal (дни ПН–СБ)."""
+    current = await su.get_current_academic_week(db)
+    stmt = (
+        select(ScheduleItem)
+        .where(ScheduleItem.week_num == week, ScheduleItem.group_name.in_(scope_names(group)))
+        .order_by(ScheduleItem.pair_number)
+    )
+    items = (await db.execute(stmt)).scalars().all()
+    days_map: dict[str, list] = {d: [] for d in ("ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ")}
+    for item in items:
+        if item.day in days_map:
+            days_map[item.day].append(_pair_dict(item))
+    monday, sunday = su.week_bounds(week)
+    return {
+        "group_name": group,
+        "week": week,
+        "current_week": current,
+        "monday": su.iso(monday),
+        "sunday": su.iso(sunday),
+        "days": days_map,
+    }
+
+
+def free_rooms_text(payload: dict) -> str:
+    """Текст для бота / копирования."""
+    free = payload.get("free") or []
+    occupied = payload.get("occupied") or []
+    lines = [
+        f"🚪 Свободные аудитории",
+        f"📅 {payload.get('date')} · {payload.get('pair_number')} пара ({payload.get('time')})",
+        f"🏛 {payload.get('stream_name') or 'поток'}",
+        "",
+    ]
+    if free:
+        lines.append("Свободны:")
+        lines.append(", ".join(free))
+    else:
+        lines.append("Свободных аудиторий в каталоге нет (или все заняты).")
+    if occupied:
+        lines.append("")
+        lines.append("Заняты:")
+        for o in occupied[:40]:
+            groups = ", ".join(o.get("groups") or [o.get("group", "")])
+            lines.append(f"• {o['room']} — {groups}: {o.get('subject', '')}")
+    return "\n".join(lines)

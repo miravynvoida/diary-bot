@@ -1,0 +1,6 @@
+{
+  "name": "Электронный Журнал ВВФ МТУСИ",
+  "description": "Электронный журнал и студенческий кабинет для групп Р 26-1 и Р 26-2 ВВФ МТУСИ: ведомость, расписание, ДЗ с VIP ГДЗ, утренний опрос посещаемости и админка деканата.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

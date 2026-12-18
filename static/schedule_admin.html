@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Конструктор расписания — Р 26-1 / Р 26-2</title>
+  <meta name="description" content="Интерактивный конструктор и клонирование расписания пар для групп Р 26-1 и Р 26-2 ВВФ МТУСИ.">
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body {
+      background-color: #0b1120 !important;
+      color: #f8fafc !important;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      padding-top: calc(env(safe-area-inset-top, 0px) + 1rem);
+    }
+    .glass { background: rgba(30, 41, 59, 0.7); backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.08); }
+    .sticky-col { position: sticky; left: 0; z-index: 20; background: inherit; }
+  </style>
+</head>
+<body class="p-3 pb-24 select-none min-h-screen">
+
+  <div class="h-10 w-full pointer-events-none"></div>
+
+  <!-- ШАПКА -->
+  <header class="glass p-3 rounded-2xl flex justify-between items-center mb-3 shadow-lg">
+    <div class="flex items-center gap-2">
+      <button onclick="window.location.href='/admin?tg_id='+tgId" class="px-2.5 py-1.5 rounded-xl glass text-xs font-bold text-slate-300 active:scale-95">
+        ← В админку
+      </button>
+      <div>
+        <h1 class="font-bold text-xs text-white leading-tight">Сетка расписания</h1>
+        <div class="flex items-center gap-1 mt-0.5">
+          <button id="sch-grp-r262" onclick="switchScheduleGroup('Р 26-2')" class="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-amber-500 text-slate-950 shadow-sm transition">Р 26-2</button>
+          <button id="sch-grp-r261" onclick="switchScheduleGroup('Р 26-1')" class="px-2 py-0.5 rounded-lg text-[10px] font-bold glass text-slate-400 hover:text-white transition">Р 26-1</button>
+        </div>
+      </div>
+    </div>
+    <!-- Быстрое копирование -->
+    <button onclick="openCopyModal()" class="px-2.5 py-1.5 rounded-xl bg-indigo-600/30 border border-indigo-500/50 text-indigo-300 font-bold text-xs active:scale-95">
+      📋 Клон недели
+    </button>
+  </header>
+
+  <!-- НАВИГАЦИЯ ПО НЕДЕЛЯМ -->
+  <div class="glass p-2.5 rounded-2xl flex justify-between items-center mb-3">
+    <button onclick="changeWeek(-1)" class="w-8 h-8 rounded-xl glass flex items-center justify-center font-bold text-sm text-slate-300 active:scale-90">◀</button>
+    <div class="text-center">
+      <span class="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Редактирование</span>
+      <h2 id="current-week-label" class="text-sm font-black text-white">Неделя 8</h2>
+    </div>
+    <button onclick="changeWeek(1)" class="w-8 h-8 rounded-xl glass flex items-center justify-center font-bold text-sm text-slate-300 active:scale-90">▶</button>
+  </div>
+
+  <!-- СЕТКА РАСПИСАНИЯ ПО ДНЯМ (АККОРДЕОН) -->
+  <div id="schedule-days-accordion" class="space-y-2.5"></div>
+
+  <!-- ФИКСИРОВАННАЯ КНОПКА СОХРАНЕНИЯ ВСЕЙ НЕДЕЛИ -->
+  <div class="fixed bottom-3 left-3 right-3 z-30">
+    <button onclick="saveWeek()" id="btn-save-week" class="w-full py-3 bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-black rounded-2xl shadow-xl flex items-center justify-center gap-2 active:scale-95 transition">
+      <span>💾 Сохранить всю неделю (в 1 клик)</span>
+    </button>
+  </div>
+
+  <!-- МОДАЛКА РЕДАКТИРОВАНИЯ ПАРЫ / ЗАМЕНЫ -->
+  <div id="pair-modal" class="fixed inset-0 bg-black/70 hidden items-center justify-center p-4 z-50">
+    <div class="glass bg-slate-900 rounded-3xl p-5 w-full max-w-sm space-y-3">
+      <div class="flex justify-between items-center border-b border-slate-800 pb-2">
+        <h3 id="pair-modal-title" class="font-bold text-sm text-white">Пара</h3>
+        <button onclick="closePairModal()" class="text-slate-400 font-bold">✕</button>
+      </div>
+
+      <!-- Предмет и тип -->
+      <div>
+        <label class="text-[10px] text-slate-400 font-bold">Предмет</label>
+        <select id="modal-subj-select" onchange="autoFillPairDetails(this.value)" class="w-full text-xs p-2 rounded-xl bg-slate-800 border border-slate-700 text-white font-bold mt-1"></select>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2 text-xs">
+        <div>
+          <label class="text-[10px] text-slate-400 font-bold">Тип занятия</label>
+          <select id="modal-type-select" class="w-full text-xs p-2 rounded-xl bg-slate-800 border border-slate-700 text-white mt-1">
+            <option value="лек.">Лекция</option>
+            <option value="пр.">Практика</option>
+            <option value="лаб.">Лабораторная</option>
+          </select>
+        </div>
+        <div>
+        <label class="text-[10px] text-slate-400 font-bold">Аудитория</label>
+        <input id="modal-room-input" list="rooms-datalist" type="text" placeholder="Выбери или впиши" class="w-full text-xs p-2 rounded-xl bg-slate-800 border border-slate-700 text-white mt-1">
+        
+        <!-- Список частых аудиторий группы Р 26-2 для быстрого клика -->
+        <datalist id="rooms-datalist">
+            <option value="415"></option>
+            <option value="417"></option>
+            <option value="411"></option>
+            <option value="С/зал"></option>
+        </datalist>
+        </div>
+
+      <div>
+        <label class="text-[10px] text-slate-400 font-bold">Преподаватель</label>
+        <input id="modal-teacher-input" type="text" placeholder="Иванова Т.А." class="w-full text-xs p-2 rounded-xl bg-slate-800 border border-slate-700 text-white mt-1">
+      </div>
+
+      <!-- БЛОК ЗАМЕНЫ ИЛИ ОТМЕНЫ -->
+      <div class="border-t border-slate-800 pt-2 space-y-2">
+        <label class="text-[10px] text-amber-300 font-bold uppercase tracking-wider">⚠️ Замена или отмена пары</label>
+        <div class="grid grid-cols-3 gap-1 text-[11px]">
+          <button onclick="setPairStatus('normal')" id="st-normal" class="py-1.5 rounded-lg font-bold bg-blue-600 text-white">Норма</button>
+          <button onclick="setPairStatus('canceled')" id="st-canceled" class="py-1.5 rounded-lg font-bold glass text-rose-400">🚫 Отмена</button>
+          <button onclick="setPairStatus('replaced')" id="st-replaced" class="py-1.5 rounded-lg font-bold glass text-amber-400">🔄 Замена</button>
+        </div>
+        <input id="modal-note-input" type="text" placeholder="Причина / На что замена..." class="w-full text-xs p-2 rounded-xl bg-slate-800 border border-slate-700 text-white">
+      </div>
+
+      <div class="flex gap-2 pt-2">
+        <button onclick="saveModalPair()" class="flex-1 py-2.5 bg-blue-600 text-white font-bold rounded-xl text-xs active:scale-95">Применить</button>
+        <button onclick="clearCurrentPair()" class="px-3 py-2.5 bg-rose-500/20 text-rose-400 font-bold rounded-xl text-xs active:scale-95">Очистить</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- МОДАЛКА КЛОНИРОВАНИЯ НЕДЕЛИ -->
+  <div id="copy-modal" class="fixed inset-0 bg-black/70 hidden items-center justify-center p-4 z-50">
+    <div class="glass bg-slate-900 rounded-3xl p-5 w-full max-w-sm space-y-3 text-center">
+      <h3 class="font-bold text-sm text-white">📋 Клонировать неделю</h3>
+      <p class="text-xs text-slate-300">Скопировать все пары прошлой недели в текущую за 1 клик:</p>
+      
+      <div class="flex items-center justify-center gap-2 py-2">
+        <span class="text-xs text-slate-400">Из недели:</span>
+        <select id="copy-src-select" class="p-2 rounded-xl bg-slate-800 border border-slate-700 text-white font-bold text-xs"></select>
+      </div>
+
+      <div class="flex gap-2">
+        <button onclick="executeCopyWeek()" class="flex-1 py-2.5 bg-indigo-600 text-white font-bold rounded-xl text-xs active:scale-95">Клонировать</button>
+        <button onclick="closeCopyModal()" class="px-4 py-2.5 glass text-slate-400 font-bold rounded-xl text-xs">Отмена</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const tg = window.Telegram?.WebApp;
+    const haptic = (t = 'light') => { try { tg?.HapticFeedback?.impactOccurred(t); } catch(e){} };
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const tgId = urlParams.get('tg_id') || tg?.initDataUnsafe?.user?.id || 0;
+
+    let selectedGroup = 'Р 26-2';
+    let selectedWeek = 8;
+    let weekScheduleData = {}; // { "ПН_1": { subject_name, room, teacher, lesson_type, status, replacement_note } }
+    let activeEditingSlot = null; // { day, pair }
+    let currentPairStatus = 'normal';
+
+    function switchScheduleGroup(grp) {
+      selectedGroup = grp;
+      document.getElementById('sch-grp-r262').className = grp === 'Р 26-2'
+        ? 'px-2 py-0.5 rounded-lg text-[10px] font-bold bg-amber-500 text-slate-950 shadow-sm transition'
+        : 'px-2 py-0.5 rounded-lg text-[10px] font-bold glass text-slate-400 hover:text-white transition';
+      document.getElementById('sch-grp-r261').className = grp === 'Р 26-1'
+        ? 'px-2 py-0.5 rounded-lg text-[10px] font-bold bg-amber-500 text-slate-950 shadow-sm transition'
+        : 'px-2 py-0.5 rounded-lg text-[10px] font-bold glass text-slate-400 hover:text-white transition';
+      loadWeekSchedule(selectedWeek);
+    }
+
+    const DAYS = ["ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ"];
+    const PAIR_TIMES = {
+      1: "08:30-10:00",
+      2: "10:10-11:40",
+      3: "11:50-13:20",
+      4: "13:50-15:20",
+      5: "15:30-17:00"
+    };
+
+    const PRESETS = {
+      "Математика": { teacher: "Иванова Т.А.", room: "415", type: "лек." },
+      "История": { teacher: "Тугова М.А.", room: "415", type: "лек." },
+      "Русский язык": { teacher: "Пронина А.В.", room: "415", type: "лек." },
+      "Литература": { teacher: "Пронина А.В.", room: "415", type: "лек." },
+      "Иностранный язык": { teacher: "Балыкина М.И.", room: "411", type: "пр." },
+      "Физика": { teacher: "Апарин Л.А.", room: "417", type: "пр." },
+      "Информатика": { teacher: "Шабаев А.А.", room: "417", type: "пр." },
+      "Обществознание": { teacher: "Алексеева Л.М.", room: "415", type: "лек." },
+      "География": { teacher: "Алимова И.В.", room: "415", type: "лек." },
+      "Химия": { teacher: "Зыкова Д.А.", room: "415", type: "лек." },
+      "Физическая культура": { teacher: "Оринчук А.В.", room: "С/зал", type: "пр." }
+    };
+
+    async function init() {
+      // Определяем группу пользователя если доступно
+      try {
+        const uRes = await fetch(`/api/me?tg_id=${tgId}`, { headers: { 'X-TG-INIT-DATA': tg?.initData || '' } });
+        if (uRes.ok) {
+          const uData = await uRes.json();
+          if (uData.group_name && uData.group_name !== 'all') {
+            switchScheduleGroup(uData.group_name);
+          }
+        }
+      } catch(e) {}
+
+      // Загружаем список недель
+      const wRes = await fetch('/api/schedule/weeks');
+      const wData = await wRes.json();
+      selectedWeek = wData.current_week || 8;
+
+      // Заполняем список предметов в модалке
+      const subjSelect = document.getElementById('modal-subj-select');
+      subjSelect.innerHTML = `<option value="">-- Выбери предмет --</option>` + 
+        Object.keys(PRESETS).map(s => `<option value="${s}">${s}</option>`).join('');
+
+      loadWeekSchedule(selectedWeek);
+    }
+
+    async function loadWeekSchedule(wNum) {
+      document.getElementById('current-week-label').innerText = `Неделя ${wNum}`;
+      weekScheduleData = {};
+
+      const res = await fetch(`/api/schedule/week/${wNum}?group=${encodeURIComponent(selectedGroup)}&tg_id=${tgId}`, {
+        headers: { 'X-TG-INIT-DATA': tg?.initData || '' }
+      });
+      const data = await res.json();
+
+      // Раскладываем по слотам
+      DAYS.forEach(d => {
+        const pairs = data.days?.[d] || [];
+        pairs.forEach(p => {
+          weekScheduleData[`${d}_${p.pair_number}`] = p;
+        });
+      });
+
+      renderScheduleGrid();
+    }
+    
+    function autoFillPairDetails(subj) {
+        if (PRESETS[subj]) {
+            document.getElementById('modal-type-select').value = PRESETS[subj].type || 'лек.';
+            document.getElementById('modal-teacher-input').value = PRESETS[subj].teacher || '';
+            // Кабинет НЕ перезаписываем жестко на 415 — староста выбирает сам
+        }
+        }
+
+    function renderScheduleGrid() {
+      const container = document.getElementById('schedule-days-accordion');
+      
+      container.innerHTML = DAYS.map(day => {
+        let pairsHtml = '';
+        for (let pairNum = 1; pairNum <= 4; pairNum++) {
+          const key = `${day}_${pairNum}`;
+          const item = weekScheduleData[key];
+          const time = PAIR_TIMES[pairNum];
+
+          if (item && item.subject_name) {
+            let statusBadge = '';
+            let cardClass = 'glass border-slate-700/80';
+            
+            if (item.status === 'canceled') {
+              cardClass = 'bg-rose-950/40 border-rose-800/60 line-through opacity-75';
+              statusBadge = '<span class="text-[9px] text-rose-400 font-bold uppercase ml-auto">Отменена</span>';
+            } else if (item.status === 'replaced') {
+              cardClass = 'bg-amber-950/40 border-amber-800/60';
+              statusBadge = `<span class="text-[9px] text-amber-300 font-bold uppercase ml-auto">${item.replacement_note || 'Замена'}</span>`;
+            }
+
+            pairsHtml += `
+              <div onclick="openPairModal('${day}', ${pairNum})" class="p-2.5 rounded-xl border flex items-center justify-between text-xs cursor-pointer active:scale-98 transition ${cardClass}">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="w-6 h-6 rounded-lg bg-blue-600/30 text-blue-300 font-bold flex items-center justify-center text-[10px] shrink-0">${pairNum}</span>
+                  <div class="min-w-0">
+                    <div class="font-bold text-white truncate text-[11px]">${item.subject_name}</div>
+                    <div class="text-[9px] text-slate-400">${time} • ${item.lesson_type} • ауд. ${item.room}</div>
+                  </div>
+                </div>
+                ${statusBadge}
+                <span class="text-slate-500 text-xs pl-2">✎</span>
+              </div>
+            `;
+          } else {
+            // Пустой слот
+            pairsHtml += `
+              <div onclick="openPairModal('${day}', ${pairNum})" class="p-2 rounded-xl border border-dashed border-slate-800 hover:border-slate-700 flex items-center justify-between text-[11px] text-slate-500 cursor-pointer transition">
+                <span>${pairNum} пара (${time})</span>
+                <span class="text-blue-400 font-bold">+ Добавить</span>
+              </div>
+            `;
+          }
+        }
+
+        return `
+          <div class="glass p-3 rounded-2xl space-y-2 border border-slate-800">
+            <div class="text-xs font-black text-slate-300 uppercase tracking-wider flex items-center justify-between">
+              <span>${getDayFullName(day)}</span>
+              <span class="text-[10px] text-blue-400 font-semibold">${day}</span>
+            </div>
+            <div class="space-y-1.5">${pairsHtml}</div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function getDayFullName(code) {
+      const names = { "ПН":"Понедельник", "ВТ":"Вторник", "СР":"Среда", "ЧТ":"Четверг", "ПТ":"Пятница", "СБ":"Суббота" };
+      return names[code] || code;
+    }
+
+    function changeWeek(delta) {
+      haptic('selection_changed');
+      selectedWeek = Math.max(1, selectedWeek + delta);
+      loadWeekSchedule(selectedWeek);
+    }
+
+    // ОТКРЫТИЕ МОДАЛКИ ПАРЫ
+    function openPairModal(day, pair) {
+      haptic('light');
+      activeEditingSlot = { day, pair };
+      const key = `${day}_${pair}`;
+      const item = weekScheduleData[key] || {};
+
+      document.getElementById('pair-modal-title').innerText = `${getDayFullName(day)}, ${pair} пара (${PAIR_TIMES[pair]})`;
+      document.getElementById('modal-subj-select').value = item.subject_name || '';
+      document.getElementById('modal-type-select').value = item.lesson_type || 'лек.';
+      document.getElementById('modal-room-input').value = item.room || '';
+      document.getElementById('modal-teacher-input').value = item.teacher || '';
+      document.getElementById('modal-note-input').value = item.replacement_note || '';
+      setPairStatus(item.status || 'normal');
+
+      document.getElementById('pair-modal').classList.remove('hidden');
+      document.getElementById('pair-modal').classList.add('flex');
+    }
+
+    function closePairModal() {
+      document.getElementById('pair-modal').classList.add('hidden');
+      document.getElementById('pair-modal').classList.remove('flex');
+    }
+
+    function autoFillPairDetails(subj) {
+      if (PRESETS[subj]) {
+        document.getElementById('modal-type-select').value = PRESETS[subj].type;
+        document.getElementById('modal-room-input').value = PRESETS[subj].room;
+        document.getElementById('modal-teacher-input').value = PRESETS[subj].teacher;
+      }
+    }
+
+    function setPairStatus(st) {
+      currentPairStatus = st;
+      ['normal', 'canceled', 'replaced'].forEach(s => {
+        const b = document.getElementById(`st-${s}`);
+        b.className = (s === st) ? 'py-1.5 rounded-lg font-bold bg-blue-600 text-white' : 'py-1.5 rounded-lg font-bold glass text-slate-400';
+      });
+    }
+
+    function saveModalPair() {
+      const subj = document.getElementById('modal-subj-select').value.trim();
+      if (!subj) return alert('Выберите предмет!');
+
+      const key = `${activeEditingSlot.day}_${activeEditingSlot.pair}`;
+      weekScheduleData[key] = {
+        day: activeEditingSlot.day,
+        pair_number: activeEditingSlot.pair,
+        subject_name: subj,
+        lesson_type: document.getElementById('modal-type-select').value,
+        room: document.getElementById('modal-room-input').value.trim(),
+        teacher: document.getElementById('modal-teacher-input').value.trim(),
+        status: currentPairStatus,
+        replacement_note: document.getElementById('modal-note-input').value.trim()
+      };
+
+      haptic('medium');
+      closePairModal();
+      renderScheduleGrid();
+    }
+
+    function clearCurrentPair() {
+      const key = `${activeEditingSlot.day}_${activeEditingSlot.pair}`;
+      delete weekScheduleData[key];
+      closePairModal();
+      renderScheduleGrid();
+    }
+
+    // СОХРАНЕНИЕ ВСЕЙ НЕДЕЛИ В ОДИН КЛИК
+    async function saveWeek() {
+      haptic('success');
+      const btn = document.getElementById('btn-save-week');
+      btn.innerText = '⏳ Сохраняем неделю в базу...';
+
+      const pairsList = Object.values(weekScheduleData);
+
+      const res = await fetch(`/api/schedule/week/${selectedWeek}?admin_tg_id=${tgId}&group=${encodeURIComponent(selectedGroup)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-TG-INIT-DATA': tg?.initData || '' },
+        body: JSON.stringify({ pairs: pairsList, group_name: selectedGroup })
+      });
+
+      btn.innerText = '💾 Сохранить всю неделю (в 1 клик)';
+      if (res.ok) {
+        alert(`✅ Неделя ${selectedWeek} для ${selectedGroup} успешно сохранена! Расписание у студентов обновлено.`);
+      } else {
+        alert('Ошибка при сохранении недели');
+      }
+    }
+
+    // КЛОНИРОВАНИЕ НЕДЕЛИ
+    function openCopyModal() {
+      const sel = document.getElementById('copy-src-select');
+      sel.innerHTML = [1,2,3,4,5,6,7,8,9,10,11,12].map(w => `<option value="${w}">${w} неделя</option>`).join('');
+      sel.value = Math.max(1, selectedWeek - 1);
+      document.getElementById('copy-modal').classList.remove('hidden');
+      document.getElementById('copy-modal').classList.add('flex');
+    }
+
+    function closeCopyModal() {
+      document.getElementById('copy-modal').classList.add('hidden');
+      document.getElementById('copy-modal').classList.remove('flex');
+    }
+
+    async function executeCopyWeek() {
+      const srcWeek = document.getElementById('copy-src-select').value;
+      const res = await fetch(`/api/schedule/week/${selectedWeek}/copy-from/${srcWeek}?admin_tg_id=${tgId}&group=${encodeURIComponent(selectedGroup)}`, {
+        method: 'POST',
+        headers: { 'X-TG-INIT-DATA': tg?.initData || '' }
+      });
+      closeCopyModal();
+      if (res.ok) {
+        haptic('success');
+        alert(`🎉 Расписание для ${selectedGroup} успешно скопировано из ${srcWeek} недели!`);
+        loadWeekSchedule(selectedWeek);
+      } else {
+        alert(`Неделя ${srcWeek} пустая, нечего копировать.`);
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>

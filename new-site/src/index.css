@@ -1,0 +1,272 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ───────────── Тема: токены цвета ─────────────
+   Тёмная — по умолчанию (:root), светлая — класс .light на <html> (см. utils/theme.ts).
+   Компоненты используют семантические утилиты (text-ink, bg-surface, bg-ov/[0.06]…), а не hex. */
+:root {
+  color-scheme: dark;
+  --font-sans: 'Manrope', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* поверхности */
+  --c-canvas: #0A0C10;
+  --c-surface: #11141B;
+  --c-elevated: #171B24;
+  --c-inset: #0D1016;
+  --c-raised: #1D222E;
+  --c-field: #0B0D11;
+  --c-hairline: rgba(255, 255, 255, 0.07);
+  --c-hairline-strong: rgba(255, 255, 255, 0.08);
+  --c-hairline-inset: rgba(255, 255, 255, 0.06);
+  --c-field-border: rgba(255, 255, 255, 0.09);
+  --c-field-focus: rgba(255, 255, 255, 0.28);
+  --c-field-glow: rgba(255, 255, 255, 0.06);
+  --c-dock: rgba(17, 20, 27, 0.88);
+  --c-dock-border: rgba(255, 255, 255, 0.09);
+  --c-dock-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.65);
+  --c-surface-shadow: none;
+  --c-placeholder: #5C6474;
+
+  /* текст */
+  --c-ink: #F4F5F7;
+  --c-ink-2: #E2E6EE;
+  --c-ink-3: #C6CCD6;
+  --c-ink-4: #98A0B0;
+  --c-ink-5: #8B93A2;
+  --c-ink-6: #646C7D;
+  --c-ink-7: #5C6474;
+
+  /* акцентная («инвертированная») кнопка и белый/чёрный для прозрачных наложений */
+  --c-inverse: #F4F5F7;
+  --c-inverse-hover: #FFFFFF;
+  --c-on-inverse: #0A0C10;
+  --c-ov: #FFFFFF;
+
+  /* статусы */
+  --c-danger: #E06C75;
+  --c-danger-soft: #F29BA2;
+  --c-warn: #D4A753;
+  --c-warn-soft: #E3BA6F;
+  --c-ok: #6BBF92;
+  --c-ok-strong: #4E9F76;
+}
+
+html.light {
+  color-scheme: light;
+
+  --c-canvas: #EEF0F4;
+  --c-surface: #FFFFFF;
+  --c-elevated: #F4F6F9;
+  --c-inset: #F1F3F7;
+  --c-raised: #E6EAF1;
+  --c-field: #FFFFFF;
+  --c-hairline: rgba(16, 20, 28, 0.09);
+  --c-hairline-strong: rgba(16, 20, 28, 0.11);
+  --c-hairline-inset: rgba(16, 20, 28, 0.08);
+  --c-field-border: rgba(16, 20, 28, 0.14);
+  --c-field-focus: rgba(16, 20, 28, 0.45);
+  --c-field-glow: rgba(16, 20, 28, 0.07);
+  --c-dock: rgba(255, 255, 255, 0.88);
+  --c-dock-border: rgba(16, 20, 28, 0.1);
+  --c-dock-shadow: 0 12px 32px -8px rgba(16, 20, 28, 0.22);
+  --c-surface-shadow: 0 1px 2px rgba(16, 20, 28, 0.04);
+  --c-placeholder: #8A93A5;
+
+  --c-ink: #10141C;
+  --c-ink-2: #1F2633;
+  --c-ink-3: #364052;
+  --c-ink-4: #4A5468;
+  --c-ink-5: #5A6477;
+  --c-ink-6: #6A7488;
+  --c-ink-7: #8A93A5;
+
+  --c-inverse: #10141C;
+  --c-inverse-hover: #000000;
+  --c-on-inverse: #FFFFFF;
+  --c-ov: #000000;
+
+  --c-danger: #CF3E52;
+  --c-danger-soft: #B8293D;
+  --c-warn: #A06A12;
+  --c-warn-soft: #85540A;
+  --c-ok: #2C8658;
+  --c-ok-strong: #2C8658;
+
+  /* Палитра Tailwind: светлые оттенки 200/300 нечитаемы на белом — затемняем в светлой теме */
+  --color-emerald-200: #065F46;
+  --color-emerald-300: #047857;
+  --color-rose-200: #9F1239;
+  --color-rose-300: #BE123C;
+  --color-amber-200: #854D0E;
+  --color-amber-300: #A16207;
+  --color-sky-300: #0369A1;
+  --color-teal-200: #0F766E;
+  --color-indigo-200: #4338CA;
+}
+
+/* Ретро: тёплый CRT / amber terminal */
+html.retro {
+  color-scheme: dark;
+  --font-sans: 'VT323', 'IBM Plex Mono', ui-monospace, monospace;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+
+  --c-canvas: #1a1510;
+  --c-surface: #241c14;
+  --c-elevated: #2e241a;
+  --c-inset: #140f0b;
+  --c-raised: #3a2e22;
+  --c-field: #120e0a;
+  --c-hairline: rgba(232, 180, 80, 0.18);
+  --c-hairline-strong: rgba(232, 180, 80, 0.28);
+  --c-hairline-inset: rgba(232, 180, 80, 0.14);
+  --c-field-border: rgba(232, 180, 80, 0.28);
+  --c-field-focus: rgba(255, 200, 90, 0.55);
+  --c-field-glow: rgba(255, 180, 60, 0.12);
+  --c-dock: rgba(36, 28, 20, 0.92);
+  --c-dock-border: rgba(232, 180, 80, 0.22);
+  --c-dock-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.7);
+  --c-surface-shadow: inset 0 0 0 1px rgba(232, 180, 80, 0.08);
+  --c-placeholder: #8a7040;
+
+  --c-ink: #f0d090;
+  --c-ink-2: #e0c070;
+  --c-ink-3: #c9a858;
+  --c-ink-4: #a88840;
+  --c-ink-5: #8f7338;
+  --c-ink-6: #6e582c;
+  --c-ink-7: #5a4824;
+
+  --c-inverse: #e8b450;
+  --c-inverse-hover: #f0c468;
+  --c-on-inverse: #1a1510;
+  --c-ov: #e8b450;
+
+  --c-danger: #e07050;
+  --c-danger-soft: #f09070;
+  --c-warn: #e8b450;
+  --c-warn-soft: #f0c468;
+  --c-ok: #80c070;
+  --c-ok-strong: #68a858;
+}
+
+@theme inline {
+  --color-canvas: var(--c-canvas);
+  --color-surface: var(--c-surface);
+  --color-elevated: var(--c-elevated);
+  --color-inset: var(--c-inset);
+  --color-raised: var(--c-raised);
+  --color-ink: var(--c-ink);
+  --color-ink-2: var(--c-ink-2);
+  --color-ink-3: var(--c-ink-3);
+  --color-ink-4: var(--c-ink-4);
+  --color-ink-5: var(--c-ink-5);
+  --color-ink-6: var(--c-ink-6);
+  --color-ink-7: var(--c-ink-7);
+  --color-inverse: var(--c-inverse);
+  --color-inverse-hover: var(--c-inverse-hover);
+  --color-on-inverse: var(--c-on-inverse);
+  --color-ov: var(--c-ov);
+  --color-danger: var(--c-danger);
+  --color-danger-soft: var(--c-danger-soft);
+  --color-warn: var(--c-warn);
+  --color-warn-soft: var(--c-warn-soft);
+  --color-ok: var(--c-ok);
+  --color-ok-strong: var(--c-ok-strong);
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    overscroll-behavior-y: none;
+    -webkit-tap-highlight-color: transparent;
+    background-color: var(--c-canvas);
+    color: var(--c-ink);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+}
+
+/* Architectural Matte Surfaces (Single-Elevation, Zero Neon) */
+.surface {
+  background-color: var(--c-surface);
+  border: 1px solid var(--c-hairline);
+  box-shadow: var(--c-surface-shadow);
+}
+
+.surface-elevated {
+  background-color: var(--c-elevated);
+  border: 1px solid var(--c-hairline-strong);
+}
+
+.surface-inset {
+  background-color: var(--c-inset);
+  border: 1px solid var(--c-hairline-inset);
+}
+
+.dock-surface {
+  background: var(--c-dock);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--c-dock-border);
+  box-shadow: var(--c-dock-shadow);
+}
+
+.input-calm {
+  background-color: var(--c-field);
+  border: 1px solid var(--c-field-border);
+  color: var(--c-ink);
+  transition: border-color 150ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.input-calm:focus {
+  outline: none;
+  border-color: var(--c-field-focus);
+  box-shadow: 0 0 0 3px var(--c-field-glow);
+}
+
+.input-calm::placeholder {
+  color: var(--c-placeholder);
+}
+
+/* Telegram Mini App Safe Areas */
+.pt-safe {
+  padding-top: max(env(safe-area-inset-top, 0px), 12px);
+}
+
+.pb-safe {
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), 16px);
+}
+
+/* Tabular Numbers Discipline */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* BSOD Glitch Animation (for panic screen) */
+@keyframes bsodGlitch {
+  0% { opacity: 0; transform: scale(1.01); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+.bsod-screen {
+  background-color: #0066B8;
+  animation: bsodGlitch 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Hide scrollbars cleanly */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

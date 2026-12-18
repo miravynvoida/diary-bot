@@ -1,0 +1,703 @@
+from datetime import datetime, date, timedelta
+from fastapi import APIRouter, Depends, Query, HTTPException, UploadFile, File, Form
+from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, delete, or_
+
+from app.core.database import get_db
+from app.core.security import get_current_user, require_roles, verify_group_access, resolve_scope
+from app.core.groups import scope_names, group_exists
+from app.core.config import BOT_TOKEN, MSK, PAIR_SLOTS
+from app.models.models import User, ScheduleItem, SystemSetting, Subject, DayNotice
+from app.services.schedule_utils import (
+    week1_bounds,
+    week_bounds,
+    upcoming_lessons,
+    now as su_now,
+    get_current_academic_week as _su_current_week,
+    get_total_weeks as _su_total_weeks,
+    set_total_weeks as _su_set_total_weeks,
+    MIN_TOTAL_WEEKS,
+    MAX_TOTAL_WEEKS,
+)
+from app.services import schedule_import as imp
+
+router = APIRouter(prefix="/api/schedule", tags=["Schedule Engine"])
+
+# Единый канон сетки — app.core.config.PAIR_SLOTS (не дублировать локально).
+PAIR_STR_SLOTS = {n: f"{a}-{b}" for n, (a, b) in PAIR_SLOTS.items()}
+
+SUBJECT_DEFAULTS = {
+    "математика": {"teacher": "Иванова Т.А."},
+    "высшая математика": {"teacher": "Иванова Т.А."},
+    "история": {"teacher": "Тугова М.А."},
+    "русский язык": {"teacher": "Пронина А.В."},
+    "литература": {"teacher": "Пронина А.В."},
+    "иностранный язык": {"teacher": "Балыкина М.И."},
+    "физика": {"teacher": "Апарин Л.А."},
+    "информатика": {"teacher": "Шабаев А.А."},
+    "обществознание": {"teacher": "Алексеева Л.М."},
+    "география": {"teacher": "Иванова Т.А."},
+    "химия": {"teacher": "Зыкова Д.А."},
+    "биология": {"teacher": "Зыкова Д.А."},
+    "физическая культура": {"teacher": "Оринчук А.В."},
+    "основы проектной деятельности": {"teacher": "Самохвалова Е.Б."},
+    "опд": {"teacher": "Самохвалова Е.Б."},
+    "обж": {"teacher": "Груздев И.И."},
+    "родной язык": {"teacher": "Куркина В.В."},
+}
+
+async def get_current_academic_week(db: AsyncSession) -> int:
+    # Единый источник (FIRST_WEEK_START + manual_week + бета-сдвиг часов), а не своя копия с жёсткой датой
+    return await _su_current_week(db)
+
+def get_live_status(today_pairs: list[dict]) -> str:
+    """Вычисляет статус текущего момента дня"""
+    if not today_pairs:
+        return "🎉 Сегодня нет пар (выходной)!"
+
+    now_dt = su_now()
+    now_hm = now_dt.strftime("%H:%M")
+
+    # Сортируем пары по номеру
+    pairs_sorted = sorted(today_pairs, key=lambda x: x["pair_number"])
+
+    first_start = pairs_sorted[0].get("start_time", "08:30")
+    last_end = pairs_sorted[-1].get("end_time", "17:00")
+
+    if now_hm < first_start:
+        diff_min = (datetime.strptime(first_start, "%H:%M") - datetime.strptime(now_hm, "%H:%M")).seconds // 60
+        first_p = pairs_sorted[0]
+        return f"⏳ До начала 1 пары ({first_p['subject_name']}) осталось ~{diff_min} мин"
+
+    if now_hm > last_end:
+        return "✅ На сегодня все пары завершены! Отличного вечера."
+
+    for p in pairs_sorted:
+        st = p.get("start_time", "08:30")
+        et = p.get("end_time", "10:00")
+        if st <= now_hm <= et:
+            return f"🔴 Идёт {p['pair_number']} пара: {p['subject_name']} ({p['lesson_type']}) • ауд. {p['room']} (до {et})"
+
+    # Если мы между парами (перемена)
+    for i in range(len(pairs_sorted) - 1):
+        et_curr = pairs_sorted[i].get("end_time", "")
+        st_next = pairs_sorted[i+1].get("start_time", "")
+        if et_curr <= now_hm <= st_next:
+            diff_min = (datetime.strptime(st_next, "%H:%M") - datetime.strptime(now_hm, "%H:%M")).seconds // 60
+            next_p = pairs_sorted[i+1]
+            return f"☕ Перемена! До следующей {next_p['pair_number']} пары ({next_p['subject_name']}) ~{diff_min} мин"
+
+    return "📅 Учебный день в процессе"
+
+class PairIn(BaseModel):
+    group_name: str | None = None
+    day: str # ПН..СБ
+    pair_number: int # 1..6
+    subject_name: str
+    lesson_type: str = "пр."
+    room: str = ""
+    teacher: str = ""
+    start_time: str = ""
+    end_time: str = ""
+    status: str = "normal"
+    replacement_note: str | None = None
+
+class WeekScheduleIn(BaseModel):
+    group_name: str | None = None
+    pairs: list[PairIn]
+
+@router.get("")
+async def get_schedule(
+    week: str = "current",
+    group: str | None = Query(default=None),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    target_group = resolve_scope(user, group)
+
+    current_week = await get_current_academic_week(db)
+    target_week = current_week if week == "current" else (int(week) if week.isdigit() else current_week)
+
+    # Запрашиваем пары целевой группы или общепоточные 'all'
+    stmt = (
+        select(ScheduleItem)
+        .where(
+            ScheduleItem.week_num == target_week,
+            ScheduleItem.group_name.in_(scope_names(target_group))
+        )
+        .order_by(ScheduleItem.pair_number)
+    )
+    items = (await db.execute(stmt)).scalars().all()
+
+    days_map = {"ПН": [], "ВТ": [], "СР": [], "ЧТ": [], "ПТ": [], "СБ": []}
+    for item in items:
+        slot_times = PAIR_SLOTS.get(item.pair_number, ("08:30", "10:00"))
+        st = item.start_time or slot_times[0]
+        et = item.end_time or slot_times[1]
+
+        p_data = {
+            "id": item.id,
+            "pair_number": item.pair_number,
+            "subject_name": item.subject_name,
+            "lesson_type": item.lesson_type,
+            "teacher": item.teacher,
+            "room": item.room,
+            "start_time": st,
+            "end_time": et,
+            "time_str": f"{st}–{et}",
+            "status": item.status,
+            "replacement_note": item.replacement_note,
+            "group_name": item.group_name
+        }
+        if item.day in days_map:
+            days_map[item.day].append(p_data)
+
+    # Сегодняшний день для виджета статуса
+    weekday_ru = ["ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ", "ВС"]
+    today_day_code = weekday_ru[su_now().weekday()]
+    today_pairs = days_map.get(today_day_code, [])
+    live_status = get_live_status(today_pairs)
+
+    return {
+        "group_name": target_group,
+        "current_week": current_week,
+        "displayed_week": target_week,
+        "is_even": (target_week % 2 == 0),
+        "live_status": live_status,
+        "today_day_code": today_day_code,
+        "days": days_map
+    }
+
+@router.get("/weeks")
+async def get_schedule_weeks(
+    db: AsyncSession = Depends(get_db)
+):
+    cur_week = await get_current_academic_week(db)
+    total = await _su_total_weeks(db)
+    first_monday = week1_bounds()[0]  # тот же якорь FIRST_WEEK_START, что и в schedule_utils
+    return {
+        "current_week": cur_week,
+        "total_weeks": total,
+        "weeks": list(range(1, total + 1)),
+        "first_monday": first_monday.isoformat(),
+        "min_weeks": MIN_TOTAL_WEEKS,
+        "max_weeks": MAX_TOTAL_WEEKS,
+    }
+
+
+class TotalWeeksPayload(BaseModel):
+    total_weeks: int
+
+
+@router.put("/total-weeks")
+async def put_total_weeks(
+    payload: TotalWeeksPayload,
+    user: User = Depends(require_roles(["admin"])),
+    db: AsyncSession = Depends(get_db),
+):
+    """Число учебных недель семестра (для редактора расписания и выбора недель)."""
+    total = await _su_set_total_weeks(db, payload.total_weeks)
+    return {
+        "total_weeks": total,
+        "weeks": list(range(1, total + 1)),
+        "min_weeks": MIN_TOTAL_WEEKS,
+        "max_weeks": MAX_TOTAL_WEEKS,
+    }
+
+@router.get("/week/{week_num}")
+async def get_week_schedule_endpoint(
+    week_num: int,
+    group: str | None = Query(default=None),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    target_group = resolve_scope(user, group)
+
+    stmt = (
+        select(ScheduleItem)
+        .where(
+            ScheduleItem.week_num == week_num,
+            ScheduleItem.group_name.in_(scope_names(target_group))
+        )
+        .order_by(ScheduleItem.pair_number)
+    )
+    items = (await db.execute(stmt)).scalars().all()
+
+    days_map = {"ПН": [], "ВТ": [], "СР": [], "ЧТ": [], "ПТ": [], "СБ": []}
+    for item in items:
+        slot_times = PAIR_SLOTS.get(item.pair_number, ("08:30", "10:00"))
+        p_data = {
+            "id": item.id,
+            "pair_number": item.pair_number,
+            "subject_name": item.subject_name,
+            "lesson_type": item.lesson_type,
+            "teacher": item.teacher,
+            "room": item.room,
+            "start_time": item.start_time or slot_times[0],
+            "end_time": item.end_time or slot_times[1],
+            "status": item.status,
+            "replacement_note": item.replacement_note,
+            "group_name": item.group_name
+        }
+        if item.day in days_map:
+            days_map[item.day].append(p_data)
+
+    return {
+        "week": week_num,
+        "group": target_group,
+        "days": days_map
+    }
+
+class WeekPairsPayload(BaseModel):
+    pairs: list[dict] = []
+    group_name: str | None = None
+
+@router.put("/week/{week_num}")
+async def put_week_schedule(
+    week_num: int,
+    payload: WeekPairsPayload,
+    group: str | None = Query(default=None),
+    user: User = Depends(require_roles(["admin", "starosta"])),
+    db: AsyncSession = Depends(get_db)
+):
+    target_group = resolve_scope(user, payload.group_name or group, write=True)
+
+    # Удаляем существующие пары для этой группы и недели
+    await db.execute(
+        delete(ScheduleItem).where(
+            ScheduleItem.week_num == week_num,
+            ScheduleItem.group_name == target_group
+        )
+    )
+
+    for p in payload.pairs:
+        subj = (p.get("subject_name") or "").strip()
+        if not subj:
+            continue
+        p_num = int(p.get("pair_number", 1))
+        slot_times = PAIR_SLOTS.get(p_num, ("08:30", "10:00"))
+        st = p.get("start_time") or slot_times[0]
+        et = p.get("end_time") or slot_times[1]
+
+        teacher = (p.get("teacher") or "").strip()
+        if not teacher and subj.lower() in SUBJECT_DEFAULTS:
+            teacher = SUBJECT_DEFAULTS[subj.lower()]["teacher"]
+
+        item = ScheduleItem(
+            week_num=week_num,
+            group_name=target_group,
+            day=p.get("day", "ПН"),
+            pair_number=p_num,
+            start_time=st,
+            end_time=et,
+            lesson_type=p.get("lesson_type", "пр."),
+            subject_name=subj,
+            teacher=teacher,
+            room=(p.get("room") or "415").strip(),
+            status=p.get("status", "normal"),
+            replacement_note=p.get("replacement_note")
+        )
+        db.add(item)
+
+    await db.commit()
+    return {"status": "ok", "week": week_num, "group": target_group}
+
+@router.post("/week/{target_week}/copy-from/{src_week}")
+async def copy_week_schedule(
+    target_week: int,
+    src_week: int,
+    group: str | None = Query(default=None),
+    user: User = Depends(require_roles(["admin", "starosta"])),
+    db: AsyncSession = Depends(get_db)
+):
+    target_group = resolve_scope(user, group, write=True)
+
+    src_items = (await db.execute(
+        select(ScheduleItem).where(
+            ScheduleItem.week_num == src_week,
+            ScheduleItem.group_name == target_group
+        )
+    )).scalars().all()
+
+    if not src_items:
+        raise HTTPException(status_code=404, detail="Неделя источник пуста")
+
+    # Удаляем целевую неделю
+    await db.execute(
+        delete(ScheduleItem).where(
+            ScheduleItem.week_num == target_week,
+            ScheduleItem.group_name == target_group
+        )
+    )
+
+    for item in src_items:
+        new_item = ScheduleItem(
+            week_num=target_week,
+            group_name=target_group,
+            day=item.day,
+            pair_number=item.pair_number,
+            start_time=item.start_time,
+            end_time=item.end_time,
+            lesson_type=item.lesson_type,
+            subject_name=item.subject_name,
+            teacher=item.teacher,
+            room=item.room,
+            status="normal",
+            replacement_note=None
+        )
+        db.add(new_item)
+
+    await db.commit()
+    return {"status": "copied", "from": src_week, "to": target_week, "group": target_group}
+
+@router.post("")
+async def save_week_schedule(
+    payload: WeekScheduleIn,
+    week: int = Query(...),
+    user: User = Depends(require_roles(["admin", "starosta"])),
+    db: AsyncSession = Depends(get_db)
+):
+    target_group = resolve_scope(user, payload.group_name, write=True)
+
+    await db.execute(
+        delete(ScheduleItem).where(
+            ScheduleItem.week_num == week,
+            ScheduleItem.group_name == target_group
+        )
+    )
+
+    for p in payload.pairs:
+        subj_clean = p.subject_name.strip().lower()
+        teacher = p.teacher.strip()
+        if not teacher and subj_clean in SUBJECT_DEFAULTS:
+            teacher = SUBJECT_DEFAULTS[subj_clean]["teacher"]
+
+        slot_times = PAIR_SLOTS.get(p.pair_number, ("08:30", "10:00"))
+        st = p.start_time or slot_times[0]
+        et = p.end_time or slot_times[1]
+
+        item = ScheduleItem(
+            week_num=week,
+            group_name=target_group,
+            day=p.day,
+            pair_number=p.pair_number,
+            start_time=st,
+            end_time=et,
+            lesson_type=p.lesson_type,
+            subject_name=p.subject_name.strip(),
+            teacher=teacher,
+            room=p.room.strip(),
+            status=p.status,
+            replacement_note=p.replacement_note
+        )
+        db.add(item)
+
+    await db.commit()
+    return {"status": "saved", "week": week, "group": target_group}
+
+# --- Ближайшие пары дисциплины (выбор срока ДЗ, окно «когда следующая пара») ---------------------------
+
+@router.get("/upcoming")
+async def get_upcoming_lessons(
+    subject_id: int | None = Query(default=None),
+    subject: str | None = Query(default=None, max_length=100),
+    group: str | None = Query(default=None),
+    limit: int = Query(default=10, ge=1, le=40),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Будущие пары выбранной дисциплины у группы: из списка можно выбрать срок ДЗ или просто посмотреть даты."""
+    target_group = resolve_scope(user, group)
+    name = (subject or "").strip()
+    if subject_id is not None:
+        subj = await db.get(Subject, subject_id)
+        if not subj or subj.group_name not in scope_names(target_group):
+            raise HTTPException(status_code=404, detail="Дисциплина не найдена")
+        name = subj.name
+    if not name:
+        raise HTTPException(status_code=400, detail="Укажите subject_id или subject")
+    lessons = await upcoming_lessons(db, target_group, name, limit=limit)
+    return {"group_name": target_group, "subject": name, "items": lessons}
+
+
+# --- Импорт расписания группы из фото / JSON ---------------------------------------------------------
+
+MAX_SCHEDULE_PHOTO = 15 * 1024 * 1024
+
+
+class ImportParseIn(BaseModel):
+    group: str | None = None
+    data: object | None = None   # уже разобранный JSON
+    text: str | None = None      # или JSON строкой (вставка из буфера)
+
+
+class ImportCommitIn(BaseModel):
+    group: str | None = None
+    pairs: list[dict]
+    weeks: object = "all"        # "all" | [1, 2, 5…] — fallback, если у пар нет week/weeks (чёт/нечёт убраны)
+    replace: bool = True
+
+
+def _import_group(user: User, requested: str | None) -> str:
+    """Расписание импортируется в одну КОНКРЕТНУЮ группу (не в тег потока) — так оно не затрагивает соседей."""
+    target = resolve_scope(user, requested, write=True)
+    if not group_exists(target):
+        raise HTTPException(status_code=400, detail="Выберите конкретную группу: расписание импортируется на группу, а не на весь поток")
+    return target
+
+
+def _preview(result: imp.ImportResult, extra: dict | None = None) -> dict:
+    return {
+        "pairs": result.pairs, "warnings": result.warnings, "unknown_subjects": result.unknown_subjects,
+        "json": imp.result_to_json(result), **(extra or {}),
+    }
+
+
+@router.get("/import/status")
+async def import_status(user: User = Depends(require_roles(["admin", "starosta"]))):
+    return {"ai": imp.ai_available(), "pair_slots": {str(k): list(v) for k, v in PAIR_SLOTS.items()}}
+
+
+@router.post("/import/scan")
+async def import_scan(
+    file: UploadFile = File(...),
+    group: str | None = Form(None),
+    user: User = Depends(require_roles(["admin", "starosta"])),
+    db: AsyncSession = Depends(get_db),
+):
+    """Фото расписания → предпросмотр (ничего не записывается, запись — через /import/commit)."""
+    target = _import_group(user, group)
+    if file.content_type and not file.content_type.startswith("image/"):
+        raise HTTPException(status_code=415, detail="Нужен файл-изображение (JPG/PNG)")
+    data = await file.read(MAX_SCHEDULE_PHOTO + 1)
+    if not data:
+        raise HTTPException(status_code=400, detail="Пустой файл")
+    if len(data) > MAX_SCHEDULE_PHOTO:
+        raise HTTPException(status_code=413, detail="Фото слишком большое (максимум 15 МБ)")
+    try:
+        result, model = await imp.scan_photo(db, target, data, file.content_type)
+    except imp.ImportUnavailable as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    return _preview(result, {"group_name": target, "model": model})
+
+
+@router.post("/import/parse")
+async def import_parse(
+    payload: ImportParseIn,
+    user: User = Depends(require_roles(["admin", "starosta"])),
+    db: AsyncSession = Depends(get_db),
+):
+    """Готовый JSON → проверка и предпросмотр (без AI)."""
+    target = _import_group(user, payload.group)
+    source = payload.data if payload.data is not None else payload.text
+    if source is None or source == "":
+        raise HTTPException(status_code=400, detail="Передайте data или text")
+    known, teachers = await imp.group_subject_info(db, target)
+    try:
+        result = imp.normalize_import(source, known, teachers)
+    except (ValueError, TypeError) as e:
+        raise HTTPException(status_code=422, detail=f"Не удалось разобрать расписание: {e}")
+    return _preview(result, {"group_name": target})
+
+
+@router.post("/import/commit")
+async def import_commit(
+    payload: ImportCommitIn,
+    user: User = Depends(require_roles(["admin", "starosta"])),
+    db: AsyncSession = Depends(get_db),
+):
+    """Записывает подтверждённое расписание в выбранную группу. Пары проверяются заново — клиенту не доверяем."""
+    target = _import_group(user, payload.group)
+    known, teachers = await imp.group_subject_info(db, target)
+    try:
+        result = imp.normalize_import(payload.pairs, known, teachers)
+        outcome = await imp.apply_import(db, target, result.pairs, payload.weeks, payload.replace)
+    except (ValueError, TypeError) as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    return {"status": "ok", **outcome, "warnings": result.warnings}
+
+
+# --- Импорт УМО (.xls / .xlsx) → date_iso -------------------------------------------------
+
+MAX_UMO_BYTES = 25 * 1024 * 1024
+
+
+class UmoCommitIn(BaseModel):
+    groups: list[dict]
+    replace: bool = True
+
+
+@router.post("/import/umo/parse")
+async def umo_parse(
+    file: UploadFile = File(...),
+    user: User = Depends(require_roles(["admin", "uch_otdel", "director", "founder"])),
+):
+    """Excel УМО → предпросмотр по существующим группам (unknown sheets → skipped)."""
+    from app.services import umo_schedule_xls as umo
+
+    data = await file.read(MAX_UMO_BYTES + 1)
+    if not data:
+        raise HTTPException(status_code=400, detail="Пустой файл")
+    if len(data) > MAX_UMO_BYTES:
+        raise HTTPException(status_code=413, detail="Файл слишком большой (макс. 25 МБ)")
+    name = file.filename or "schedule.xls"
+    if not (name.lower().endswith(".xls") or name.lower().endswith(".xlsx")):
+        raise HTTPException(status_code=415, detail="Нужен файл .xls или .xlsx")
+    try:
+        result = umo.parse_umo_bytes(data, name)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=422, detail=f"Не удалось разобрать Excel: {e}") from e
+    return {
+        "year": result.year,
+        "skipped_sheets": result.skipped_sheets,
+        "warnings": result.warnings,
+        "groups": [
+            {
+                "group_name": g.group_name,
+                "matched": g.matched,
+                "sheet_name": g.sheet_name,
+                "pairs": g.pairs,
+                "warnings": g.warnings,
+            }
+            for g in result.groups
+        ],
+    }
+
+
+@router.post("/import/umo/commit")
+async def umo_commit(
+    payload: UmoCommitIn,
+    user: User = Depends(require_roles(["admin", "uch_otdel", "director", "founder"])),
+    db: AsyncSession = Depends(get_db),
+):
+    """Запись точечного расписания (date_iso) только в существующие группы из preview."""
+    from app.services import umo_schedule_xls as umo
+
+    if not payload.groups:
+        raise HTTPException(status_code=400, detail="Нет групп для записи")
+    # только группы из реестра + доступ админа
+    clean = []
+    for g in payload.groups:
+        name = g.get("group_name") or g.get("group")
+        if not name or not group_exists(name):
+            continue
+        if not verify_group_access(user, name):
+            raise HTTPException(status_code=403, detail=f"Нет доступа к группе {name}")
+        pairs = g.get("pairs") or []
+        clean.append({"group_name": name, "pairs": pairs})
+    if not clean:
+        raise HTTPException(status_code=400, detail="Нет известных групп")
+    results = await umo.apply_umo_import(db, clean, replace=payload.replace)
+    return {"status": "ok", "results": results}
+
+
+class WeekBreakIn(BaseModel):
+    """Отмена пар / метка каникул на неделю или диапазон дат."""
+    group: str | None = None
+    week_num: int | None = None
+    text: str = ""
+    date_from: str | None = None  # YYYY-MM-DD
+    date_to: str | None = None
+    cancel_pairs: bool = True
+
+
+@router.post("/week-break")
+async def post_week_break(
+    payload: WeekBreakIn,
+    user: User = Depends(require_roles(["admin", "starosta"])),
+    db: AsyncSession = Depends(get_db),
+):
+    """Ставит метки дня (DayNotice) и опционально отменяет пары сетки на учебной неделе."""
+    target = resolve_scope(user, payload.group, write=True)
+    text = (payload.text or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Укажите комментарий (например: каникулы)")
+    if len(text) > 300:
+        raise HTTPException(status_code=400, detail="Комментарий — не длиннее 300 символов")
+
+    days: list[date] = []
+    if payload.date_from and payload.date_to:
+        try:
+            d0 = date.fromisoformat(payload.date_from)
+            d1 = date.fromisoformat(payload.date_to)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail="Даты: YYYY-MM-DD") from e
+        if d1 < d0:
+            d0, d1 = d1, d0
+        cur = d0
+        while cur <= d1:
+            days.append(cur)
+            cur += timedelta(days=1)
+    elif payload.week_num:
+        monday, sunday = week_bounds(int(payload.week_num))
+        cur = monday
+        while cur <= sunday:
+            days.append(cur)
+            cur += timedelta(days=1)
+    else:
+        raise HTTPException(status_code=400, detail="Укажите week_num или date_from+date_to")
+
+    week_for_cancel = int(payload.week_num) if payload.week_num else None
+
+    notices = 0
+    for d in days:
+        iso = d.isoformat()
+        existing = (
+            await db.execute(
+                select(DayNotice).where(
+                    DayNotice.date_iso == iso,
+                    DayNotice.group_name == target,
+                    DayNotice.text == text,
+                )
+            )
+        ).scalar_one_or_none()
+        if existing:
+            continue
+        db.add(DayNotice(date_iso=iso, group_name=target, text=text))
+        notices += 1
+
+    canceled = 0
+    if payload.cancel_pairs and week_for_cancel:
+        rows = (
+            await db.execute(
+                select(ScheduleItem).where(
+                    ScheduleItem.week_num == week_for_cancel,
+                    ScheduleItem.group_name.in_(scope_names(target)),
+                )
+            )
+        ).scalars().all()
+        for row in rows:
+            if row.status != "canceled":
+                row.status = "canceled"
+                row.replacement_note = text[:255]
+                canceled += 1
+
+    await db.commit()
+    return {
+        "status": "ok",
+        "group_name": target,
+        "days": len(days),
+        "notices_added": notices,
+        "pairs_canceled": canceled,
+    }
+
+
+@router.delete("/{item_id}")
+async def delete_schedule_item(
+    item_id: int,
+    user: User = Depends(require_roles(["admin", "starosta"])),
+    db: AsyncSession = Depends(get_db)
+):
+    item = (await db.execute(select(ScheduleItem).where(ScheduleItem.id == item_id))).scalar_one_or_none()
+    if not item:
+        raise HTTPException(status_code=404, detail="Пара не найдена")
+
+    if not verify_group_access(user, item.group_name):
+        raise HTTPException(status_code=403, detail="Нельзя удалять пару чужой группы")
+
+    await db.delete(item)
+    await db.commit()
+    return {"status": "deleted"}

@@ -1,0 +1,1597 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Инфобот и Электронный Деканат ВВФ МТУСИ</title>
+  <meta name="description" content="Единый информационный бот и веб-приложение для двух групп 1 курса (Р 26-1 и Р 26-2): расписание, ДЗ, электронный журнал с OCR-сканером, утренний опрос посещаемости и личный кабинет.">
+  <meta property="og:title" content="Инфобот и Электронный Деканат ВВФ МТУСИ">
+  <meta property="og:description" content="Единый информационный бот и веб-приложение для двух групп 1 курса (Р 26-1 и Р 26-2).">
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body {
+      background-color: #0b1120 !important;
+      color: #f8fafc !important;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      overscroll-behavior-y: none;
+    }
+    .glass { background: rgba(30, 41, 59, 0.7); backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.08); }
+    .pop-in { animation: popIn 0.25s cubic-bezier(0.16, 1, 0.3, 1); }
+    @keyframes popIn { 0% { transform: scale(0.96); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+
+    /* BSOD АНИМАЦИЯ WINDOWS */
+    @keyframes bsodGlitch {
+      0% { opacity: 0; transform: scale(1.04); filter: brightness(2); }
+      15% { opacity: 1; transform: scale(1) skewX(2deg); filter: contrast(1.5); }
+      30% { transform: skewX(-2deg); }
+      100% { opacity: 1; transform: scale(1); filter: brightness(1); }
+    }
+    .bsod-screen {
+      background-color: #0078d7 !important;
+      background-image: linear-gradient(rgba(0,0,0,0.18) 50%, transparent 50%);
+      background-size: 100% 4px;
+      animation: bsodGlitch 0.35s ease-out;
+    }
+  </style>
+</head>
+<body class="p-3.5 pb-24 select-none min-h-screen">
+
+  <!-- ОТСТУП ПОД КНОПКИ ТЕЛЕГРАМА (CLOSE / МЕНЮ) -->
+  <div class="h-12 w-full pointer-events-none"></div>
+
+  <!-- РЕАЛИСТИЧНЫЙ WINDOWS BSOD ЭКРАН ПРИ СБОЯХ -->
+  <div id="bsod-overlay" class="fixed inset-0 z-50 hidden flex-col justify-between p-8 font-mono text-white select-none bsod-screen">
+    <div>
+      <div class="text-7xl mb-6 font-light">:(</div>
+      <h2 class="text-lg font-bold mb-3 leading-tight">Ваш клиент дневника столкнулся с проблемой и нуждается в перезагрузке.</h2>
+      <p class="text-xs opacity-90 leading-relaxed mb-6">
+        Мы собираем диагностические данные об ошибке, после чего будет выполнена автоматическая перезагрузка сессии.
+      </p>
+      <div class="text-sm font-bold mb-8">
+        Завершено: <span id="bsod-pct">0</span>%
+      </div>
+      <div class="flex items-center gap-4 pt-4 border-t border-white/20">
+        <div class="w-16 h-16 bg-white p-1 rounded shrink-0">
+          <div class="w-full h-full bg-slate-900 flex items-center justify-center text-[8px] text-white font-black text-center leading-tight">VVF QR CODE</div>
+        </div>
+        <div class="text-[11px] space-y-1 opacity-90 min-w-0">
+          <div>Код остановки: <span id="bsod-code" class="font-bold underline text-amber-200">ERR_CRITICAL_EXCEPTION</span></div>
+          <div class="truncate">Источник: <span id="bsod-source">diary_kernel_vvf.sys</span></div>
+        </div>
+      </div>
+    </div>
+    <button onclick="location.reload()" class="w-full py-3 bg-white/20 hover:bg-white/30 border border-white text-white font-bold rounded-xl text-xs active:scale-95 transition">
+      Перезагрузить сессию
+    </button>
+  </div>
+
+  <!-- ЭКРАН ТЕХРАБОТ (АДАПТИВНЫЙ) -->
+  <div id="maintenance-overlay" class="fixed inset-0 bg-slate-950 z-50 hidden flex-col items-center justify-center p-6 text-center">
+    <div id="maint-icon" class="w-16 h-16 rounded-3xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-3xl mb-4 animate-pulse">🛠️</div>
+    <h2 id="maint-title" class="text-lg font-black text-white">Технические работы</h2>
+    <p id="maint-desc" class="text-xs text-slate-400 mt-2 max-w-xs leading-relaxed"></p>
+    <div id="maint-badge" class="mt-6 px-4 py-1.5 rounded-full bg-slate-900 border border-slate-800 text-[11px] font-semibold text-amber-400"></div>
+  </div>
+
+  <!-- ОСНОВНОЙ КОНТЕНТ -->
+  <div id="app-root" class="space-y-3">
+    <!-- ШАПКА ПРОФИЛЯ -->
+    <header class="glass p-3 rounded-2xl flex justify-between items-center mb-3 shadow-lg">
+      <div class="flex items-center space-x-2.5 min-w-0">
+        <div id="avatar" class="w-9 h-9 shrink-0 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-500 text-white font-black flex items-center justify-center text-xs shadow-inner">?</div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5">
+            <h1 id="user-name" class="font-bold text-xs leading-none text-white truncate max-w-[130px]">Загрузка...</h1>
+            <span id="vip-badge" class="hidden text-[9px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 font-black">VIP</span>
+          </div>
+          <p id="user-badge" class="text-[10px] text-blue-400 font-semibold mt-0.5">ВВФ МТУСИ • 1 курс</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button onclick="goToAdminPanel()" id="btn-go-admin" class="hidden px-2.5 py-1.5 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-300 font-bold text-xs active:scale-95 transition">
+          👑 Админка
+        </button>
+        <button onclick="openSettingsModal()" class="w-8 h-8 rounded-xl glass border border-slate-700/80 flex items-center justify-center text-slate-300 hover:text-white active:scale-95 transition">
+          ⚙️
+        </button>
+      </div>
+    </header>
+
+    <!-- ВКЛАДКА 1: КАБИНЕТ -->
+    <section id="view-cabinet" class="space-y-3">
+      <!-- БАННЕР КОНТРОЛЬНОЙ НЕДЕЛИ -->
+      <div id="attestation-banner" class="hidden p-3.5 rounded-2xl shadow-lg transition-all"></div>
+
+      <!-- ПОСЛЕДНЕЕ ОБЪЯВЛЕНИЕ -->
+      <div id="latest-news-card" class="bg-gradient-to-r from-blue-900/60 to-indigo-900/60 border border-blue-500/30 p-3.5 rounded-2xl shadow-sm relative">
+        <div class="flex justify-between items-center mb-1">
+          <span class="text-[10px] uppercase font-bold text-blue-400 tracking-wider flex items-center gap-1">📢 Последнее объявление</span>
+          <button onclick="openNewsArchiveModal()" class="text-[11px] text-blue-300 underline font-semibold">Все (архив)</button>
+        </div>
+        <h3 id="news-title" class="font-bold text-xs text-white">Объявлений пока нет</h3>
+        <p id="news-text" class="text-xs text-slate-300 mt-0.5 line-clamp-2"></p>
+      </div>
+
+      <!-- ОБЩАЯ СТАТИСТИКА -->
+      <div class="grid grid-cols-4 gap-2">
+        <div class="glass p-2.5 rounded-2xl text-center">
+          <div class="text-[9px] uppercase font-bold text-slate-400">Ср. балл</div>
+          <div id="overall-avg" class="text-lg font-black text-blue-400 mt-0.5">—</div>
+        </div>
+        <div class="glass p-2.5 rounded-2xl text-center">
+          <div class="text-[9px] uppercase font-bold text-slate-400">Прогулы (Н)</div>
+          <div id="overall-n" class="text-lg font-black text-rose-400 mt-0.5">0</div>
+        </div>
+        <div class="glass p-2.5 rounded-2xl text-center">
+          <div class="text-[9px] uppercase font-bold text-slate-400">Болел (У)</div>
+          <div id="overall-u" class="text-lg font-black text-emerald-400 mt-0.5">0</div>
+        </div>
+        <div class="glass p-2.5 rounded-2xl text-center">
+          <div class="text-[9px] uppercase font-bold text-slate-400">Опоздал (О)</div>
+          <div id="overall-o" class="text-lg font-black text-amber-400 mt-0.5">0</div>
+        </div>
+      </div>
+
+      <!-- КАРТОЧКИ ПРЕДМЕТОВ -->
+      <div class="pt-1">
+        <h2 class="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2 px-1">Предметы и успеваемость</h2>
+        <div id="subjects-cards-list" class="space-y-2.5"></div>
+      </div>
+    </section>
+
+    <!-- ВКЛАДКА 2: РАСПИСАНИЕ (ДИЗАЙН ИЗ СОСЕДНЕГО БОТА И image_20920652.jpeg) -->
+    <section id="view-schedule" class="hidden space-y-3">
+      <!-- Шапка с кнопкой перезагрузки -->
+      <div class="flex justify-between items-center px-1">
+        <h1 class="text-2xl font-black text-white tracking-tight">Расписание</h1>
+        <button onclick="loadSchedule()" class="w-9 h-9 rounded-2xl glass flex items-center justify-center text-slate-300 hover:text-white active:scale-90 transition shadow-sm" title="Обновить">
+          <span class="text-base">↻</span>
+        </button>
+      </div>
+
+      <!-- Карточка учебной недели с прогресс-баром: "Учебная неделя 9 из 18 50%" -->
+      <div class="glass p-3.5 rounded-2xl border border-slate-700/80 shadow-md">
+        <div class="flex justify-between items-center text-xs font-bold text-slate-300 mb-2">
+          <span id="sch-semester-week">Учебная неделя 9 из 18</span>
+          <span id="sch-semester-pct" class="text-blue-400 font-black">50%</span>
+        </div>
+        <div class="w-full bg-slate-800 rounded-full h-2 overflow-hidden">
+          <div id="sch-semester-bar" class="bg-blue-600 h-2 rounded-full transition-all duration-500" style="width: 50%;"></div>
+        </div>
+      </div>
+
+      <!-- Панель управления неделей и вызовом календаря (как на скриншоте) -->
+      <div class="flex items-center gap-2">
+        <button id="btn-week-picker" onclick="openWeekPickerModal()" class="flex-1 glass py-2.5 px-3 rounded-2xl border border-slate-700/80 flex items-center gap-2 text-xs font-bold text-white active:scale-95 transition shadow-sm">
+          <span>📅</span>
+          <span id="sch-current-week-label">Неделя 9 · 26.10–01.11</span>
+        </button>
+        <button onclick="openCalendarModal()" class="w-10 h-10 glass rounded-2xl border border-slate-700/80 flex items-center justify-center text-sm active:scale-95 transition shadow-sm" title="Открыть календарь">
+          📅
+        </button>
+        <button onclick="jumpToNextPair()" class="w-10 h-10 glass rounded-2xl border border-slate-700/80 flex items-center justify-center text-sm active:scale-95 transition shadow-sm" title="Следующая пара">
+          🔍
+        </button>
+      </div>
+
+      <!-- Полоска дней недели (ПН-ВС) с датами, точками и активной синей капсулой -->
+      <div class="grid grid-cols-7 gap-1" id="week-calendar-strip"></div>
+
+      <!-- Заголовок выбранного дня -->
+      <div class="flex justify-between items-center px-1 pt-1">
+        <span id="active-day-fullname" class="text-xs font-bold text-white">Суббота, 31.10.2026</span>
+        <span onclick="openCalendarModal()" class="text-[11px] text-blue-400 font-semibold cursor-pointer hover:underline">Выбрать дату</span>
+      </div>
+
+      <!-- Карточки пар -->
+      <div id="schedule-cards-list" class="space-y-2.5"></div>
+    </section>
+
+  <!-- МОДАЛКА: НАСТРОЙКИ ПРОФИЛЯ И УВЕДОМЛЕНИЙ -->
+  <div id="settings-modal" class="fixed inset-0 bg-black/75 hidden items-center justify-center p-4 z-50 overflow-y-auto">
+    <div class="glass bg-slate-900 rounded-3xl p-5 w-full max-w-sm pop-in space-y-3 max-h-[90vh] overflow-y-auto shadow-2xl border border-slate-700/80">
+      <div class="flex justify-between items-center border-b border-slate-800 pb-2">
+        <h3 class="font-bold text-sm text-white flex items-center gap-1.5">
+          <span>⚙️</span> Настройки профиля
+        </h3>
+        <button onclick="closeSettingsModal()" class="text-slate-400 font-bold">✕</button>
+      </div>
+
+      <!-- 1. Уведомления об оценках -->
+      <div class="bg-slate-800/60 p-3 rounded-2xl border border-slate-700/50 space-y-1.5">
+        <div class="text-[11px] font-bold text-slate-300">📊 Оценки в Telegram</div>
+        <select id="notif-mode-select" class="w-full text-xs p-2 rounded-xl bg-slate-700 border border-slate-600 text-white outline-none font-semibold">
+          <option value="instant">⚡ Моментально при выставлении</option>
+          <option value="batch_3h">⏳ Сводка раз в 3 часа (по умолчанию)</option>
+          <option value="off">🔕 Отключить</option>
+        </select>
+      </div>
+
+      <!-- 2. Напоминание перед началом пары -->
+      <div class="bg-slate-800/60 p-3 rounded-2xl border border-slate-700/50 space-y-2">
+        <div class="flex justify-between items-center">
+          <label class="text-[11px] font-bold text-slate-300 flex items-center gap-1 cursor-pointer">
+            <span>⏳</span> Напоминать до пары
+          </label>
+          <input type="checkbox" id="set-notify-pair" class="w-4 h-4 accent-blue-600 rounded">
+        </div>
+        <div class="flex items-center justify-between text-xs pt-1">
+          <span class="text-slate-400 text-[10px]">За сколько минут:</span>
+          <select id="set-next-pair-min" class="p-1.5 text-xs rounded-xl bg-slate-700 border border-slate-600 text-white outline-none">
+            <option value="10">10 минут</option>
+            <option value="15">15 минут</option>
+            <option value="30">30 минут</option>
+            <option value="45">45 минут</option>
+            <option value="60">60 минут</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- 3. Расписание на завтра -->
+      <div class="bg-slate-800/60 p-3 rounded-2xl border border-slate-700/50 space-y-2">
+        <div class="flex justify-between items-center">
+          <label class="text-[11px] font-bold text-slate-300 flex items-center gap-1 cursor-pointer">
+            <span>📅</span> Расписание на завтра
+          </label>
+          <input type="checkbox" id="set-notify-tomorrow" class="w-4 h-4 accent-blue-600 rounded">
+        </div>
+        <div class="flex items-center justify-between text-xs pt-1">
+          <span class="text-slate-400 text-[10px]">Время отправки:</span>
+          <input type="time" id="set-tomorrow-time" value="20:00" class="p-1.5 text-xs rounded-xl bg-slate-700 border border-slate-600 text-white outline-none font-bold">
+        </div>
+      </div>
+
+      <!-- 4. Домашка на завтра -->
+      <div class="bg-slate-800/60 p-3 rounded-2xl border border-slate-700/50 space-y-2">
+        <div class="flex justify-between items-center">
+          <label class="text-[11px] font-bold text-slate-300 flex items-center gap-1 cursor-pointer">
+            <span>📚</span> Дедлайн ДЗ на завтра
+          </label>
+          <input type="checkbox" id="set-notify-hw" class="w-4 h-4 accent-blue-600 rounded">
+        </div>
+        <div class="flex items-center justify-between text-xs pt-1">
+          <span class="text-slate-400 text-[10px]">Время отправки:</span>
+          <input type="time" id="set-hw-time" value="19:30" class="p-1.5 text-xs rounded-xl bg-slate-700 border border-slate-600 text-white outline-none font-bold">
+        </div>
+      </div>
+
+      <!-- 5. Тихий режим и тема -->
+      <div class="bg-slate-800/60 p-3 rounded-2xl border border-slate-700/50 space-y-2">
+        <div class="flex justify-between items-center">
+          <div>
+            <div class="text-[11px] font-bold text-slate-300">🔕 Тихий режим во время пары</div>
+            <div class="text-[9px] text-slate-400">Бот не беспокоит во время занятий</div>
+          </div>
+          <input type="checkbox" id="set-quiet-mode" class="w-4 h-4 accent-blue-600 rounded">
+        </div>
+        <div class="flex justify-between items-center pt-1 border-t border-slate-700/40">
+          <span class="text-[11px] font-bold text-slate-300">🎨 Тема оформления</span>
+          <select id="set-theme" class="p-1.5 text-xs rounded-xl bg-slate-700 border border-slate-600 text-white outline-none">
+            <option value="dark">🌙 Тёмная</option>
+            <option value="light">☀️ Светлая</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Сравнение с группой -->
+      <div class="bg-slate-800/40 p-3 rounded-2xl border border-slate-700/40 space-y-1">
+        <div class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">📊 Статистика группы</div>
+        <div class="flex justify-between items-center text-xs">
+          <span class="text-slate-400">Средний балл группы:</span>
+          <span id="group-avg-stat" class="font-black text-emerald-400">—</span>
+        </div>
+      </div>
+
+      <!-- Кнопка сохранения -->
+      <button onclick="saveUserSettingsAction()" class="w-full py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold rounded-xl text-xs active:scale-95 transition shadow-lg">
+        💾 Сохранить настройки
+      </button>
+    </div>
+  </div>
+
+  <!-- МОДАЛКА: ВСЕ ОБЪЯВЛЕНИЯ -->
+  <div id="news-archive-modal" class="fixed inset-0 bg-black/70 hidden items-center justify-center p-4 z-50">
+    <div class="glass bg-slate-900 rounded-3xl p-5 w-full max-w-sm max-h-[85vh] flex flex-col pop-in">
+      <div class="flex justify-between items-center mb-3 pb-2 border-b border-slate-800">
+        <h3 class="font-bold text-sm text-white">📢 Объявления группы</h3>
+        <button onclick="closeNewsArchiveModal()" class="text-slate-400">✕</button>
+      </div>
+      <div id="news-archive-list" class="space-y-3 overflow-y-auto pr-1 flex-1"></div>
+    </div>
+  </div>
+
+    <!-- ВКЛАДКА 3: ДОМАШНИЕ ЗАДАНИЯ (С VIP ГДЗ) -->
+    <section id="view-hw" class="hidden space-y-3">
+      <div class="flex justify-between items-center px-1">
+        <h1 class="text-xl font-black text-white tracking-tight">Домашние задания</h1>
+        <button onclick="loadHomework()" class="w-9 h-9 rounded-2xl glass flex items-center justify-center text-slate-300 hover:text-white active:scale-90 transition shadow-sm">
+          <span class="text-base">↻</span>
+        </button>
+      </div>
+      <div id="hw-list-container" class="space-y-2.5">
+        <div class="text-center py-6 text-xs text-slate-500">Загрузка заданий...</div>
+      </div>
+    </section>
+
+    <!-- ВКЛАДКА 4: УТРЕННИЙ ОПРОС ПОСЕЩАЕМОСТИ -->
+    <section id="view-attendance" class="hidden space-y-3">
+      <div class="flex justify-between items-center px-1">
+        <h1 class="text-xl font-black text-white tracking-tight">Посещаемость</h1>
+      </div>
+      <div class="glass p-4 rounded-3xl border border-slate-700/80 shadow-md space-y-3">
+        <div class="flex items-center gap-2">
+          <span class="text-xl">☀️</span>
+          <div>
+            <h3 class="font-bold text-sm text-white">Будете ли вы сегодня на парах?</h3>
+            <p class="text-[11px] text-slate-400">Сводка автоматически передается старосте группы</p>
+          </div>
+        </div>
+
+        <div id="attendance-status-badge" class="p-2.5 rounded-xl bg-slate-800/80 border border-slate-700 text-xs font-semibold text-slate-300 flex items-center justify-between">
+          <span>Статус на сегодня:</span>
+          <span id="attendance-my-choice" class="font-bold text-amber-400">Не отмечен</span>
+        </div>
+
+        <div class="space-y-2 pt-1">
+          <button onclick="submitAttendanceChoice('full')" class="w-full py-3 bg-emerald-600/30 hover:bg-emerald-600/50 border border-emerald-500/50 text-emerald-300 font-bold rounded-2xl text-xs active:scale-95 transition flex items-center justify-center gap-2">
+            <span>🟢</span> <span>Буду на всех парах</span>
+          </button>
+          
+          <div class="p-3 bg-slate-800/60 rounded-2xl border border-slate-700/60 space-y-2">
+            <button onclick="submitAttendanceChoice('partial')" class="w-full py-2.5 bg-amber-600/30 hover:bg-amber-600/50 border border-amber-500/50 text-amber-300 font-bold rounded-xl text-xs active:scale-95 transition flex items-center justify-center gap-2">
+              <span>🟡</span> <span>Опоздаю / выборочные пары</span>
+            </button>
+            <div class="text-[10px] text-slate-400 px-1 flex justify-between items-center">
+              <span>Отметь пары, которые пропустишь:</span>
+              <span class="text-[9px] text-amber-300 font-bold">по расписанию</span>
+            </div>
+            <!-- Список реальных пар на сегодня с названиями предметов -->
+            <div id="attendance-pairs-container" class="space-y-1.5 text-xs">
+              <div class="text-slate-500 text-center py-2 text-[11px]">Загрузка пар на сегодня...</div>
+            </div>
+          </div>
+
+          <button onclick="submitAttendanceChoice('none')" class="w-full py-3 bg-rose-600/30 hover:bg-rose-600/50 border border-rose-500/50 text-rose-300 font-bold rounded-2xl text-xs active:scale-95 transition flex items-center justify-center gap-2">
+            <span>🔴</span> <span>Не буду (болею / уважительная / пропуск)</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ВКЛАДКА 5: ЕЩЕ -->
+    <section id="view-more" class="hidden space-y-3">
+      <div class="flex justify-between items-center px-1">
+        <h1 class="text-xl font-black text-white tracking-tight">Дополнительно</h1>
+      </div>
+      
+      <div class="space-y-2">
+        <button onclick="openTextbooksModal()" class="w-full glass p-4 rounded-2xl flex items-center gap-3 active:scale-95 transition border border-slate-700/60 text-left">
+          <div class="w-10 h-10 rounded-xl bg-blue-500/20 text-blue-400 flex items-center justify-center text-xl shrink-0">💽</div>
+          <div>
+            <div class="font-bold text-sm text-white">Учебники и методички</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">Скачать материалы по предметам</div>
+          </div>
+        </button>
+
+        <button onclick="openNewsArchiveModal()" class="w-full glass p-4 rounded-2xl flex items-center gap-3 active:scale-95 transition border border-slate-700/60 text-left">
+          <div class="w-10 h-10 rounded-xl bg-indigo-500/20 text-indigo-400 flex items-center justify-center text-xl shrink-0">📢</div>
+          <div>
+            <div class="font-bold text-sm text-white">Архив объявлений</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">Все новости потока и группы</div>
+          </div>
+        </button>
+
+        <button onclick="openSettingsModal()" class="w-full glass p-4 rounded-2xl flex items-center gap-3 active:scale-95 transition border border-slate-700/60 text-left">
+          <div class="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center text-xl shrink-0">⚙️</div>
+          <div>
+            <div class="font-bold text-sm text-white">Настройки уведомлений</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">Частота пушей, тихий режим, тема</div>
+          </div>
+        </button>
+
+        <!-- ПРИКОЛ: ТЕСТОВЫЙ ВЫЗОВ BSOD -->
+        <button onclick="showBSOD('USER_MANUAL_SIMULATION', 'Студент протестировал синий экран смерти Windows')" class="w-full glass p-4 rounded-2xl flex items-center gap-3 active:scale-95 transition border border-blue-500/40 text-left bg-blue-900/10">
+          <div class="w-10 h-10 rounded-xl bg-blue-600/30 text-blue-300 flex items-center justify-center text-xl shrink-0">💀</div>
+          <div>
+            <div class="font-bold text-sm text-blue-300">Протестировать синий экран (BSOD)</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">Симуляция падения Windows с дампом памяти</div>
+          </div>
+        </button>
+      </div>
+    </section>
+
+    <!-- МОДАЛКА: УЧЕБНИКИ -->
+    <div id="textbooks-modal" class="fixed inset-0 bg-black/80 hidden items-center justify-center p-4 z-50">
+      <div class="glass bg-slate-900 rounded-3xl p-5 w-full max-w-sm max-h-[85vh] flex flex-col pop-in">
+        <div class="flex justify-between items-center mb-3 pb-2 border-b border-slate-800">
+          <h3 class="font-bold text-sm text-white">💽 Учебники и методички</h3>
+          <button onclick="closeTextbooksModal()" class="text-slate-400 font-bold">✕</button>
+        </div>
+        <div id="textbooks-container" class="space-y-3 overflow-y-auto pr-1 flex-1"></div>
+      </div>
+    </div>
+
+  <!-- МОДАЛКА: КАЛЕНДАРЬ ВЫБОРА ДАТЫ -->
+  <div id="calendar-modal" class="fixed inset-0 bg-black/75 hidden items-end sm:items-center justify-center p-0 sm:p-4 z-50 transition-all">
+    <div class="glass bg-slate-900 border-t sm:border border-slate-700/80 rounded-t-3xl sm:rounded-3xl p-4 w-full max-w-sm pop-in space-y-3 shadow-2xl">
+      <div class="w-10 h-1 bg-slate-700 rounded-full mx-auto mb-1"></div>
+      
+      <!-- Заголовок с навигацией: < Октябрь 2026 > -->
+      <div class="flex justify-between items-center px-2">
+        <button onclick="navCalendarMonth(-1)" class="w-8 h-8 rounded-xl glass flex items-center justify-center text-slate-300 font-bold active:scale-90 text-sm">‹</button>
+        <h3 id="cal-month-title" class="font-black text-sm text-white">Октябрь 2026</h3>
+        <button onclick="navCalendarMonth(1)" class="w-8 h-8 rounded-xl glass flex items-center justify-center text-slate-300 font-bold active:scale-90 text-sm">›</button>
+      </div>
+
+      <!-- Дни недели -->
+      <div class="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-slate-400">
+        <div>ПН</div><div>ВТ</div><div>СР</div><div>ЧТ</div><div>ПТ</div><div>СБ</div><div>ВС</div>
+      </div>
+
+      <!-- Сетка чисел месяца -->
+      <div id="cal-days-grid" class="grid grid-cols-7 gap-1 text-center text-xs font-bold"></div>
+
+      <div class="pt-2 flex justify-between items-center text-[11px] text-slate-400 border-t border-slate-800">
+        <button onclick="selectTodayInCalendar()" class="text-blue-400 font-bold hover:underline">Сегодня</button>
+        <button onclick="closeCalendarModal()" class="px-3 py-1.5 rounded-xl glass text-white font-bold text-xs active:scale-95">Закрыть</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- МОДАЛКА: ВЫБОР УЧЕБНОЙ НЕДЕЛИ (1..18) -->
+  <div id="week-picker-modal" class="fixed inset-0 bg-black/75 hidden items-end sm:items-center justify-center p-0 sm:p-4 z-50">
+    <div class="glass bg-slate-900 border-t sm:border border-slate-700/80 rounded-t-3xl sm:rounded-3xl p-4 w-full max-w-sm pop-in space-y-3 max-h-[75vh] flex flex-col shadow-2xl">
+      <div class="w-10 h-1 bg-slate-700 rounded-full mx-auto"></div>
+      <div class="flex justify-between items-center px-1">
+        <h3 class="font-black text-sm text-white">Выберите учебную неделю</h3>
+        <button onclick="closeWeekPickerModal()" class="text-slate-400 text-sm">✕</button>
+      </div>
+      <div id="week-picker-list" class="space-y-1.5 overflow-y-auto pr-1 flex-1"></div>
+    </div>
+  </div>
+
+    <!-- НИЖНЯЯ НАВИГАЦИЯ НА 5 ВКЛАДОК -->
+  <nav class="fixed bottom-0 left-0 right-0 glass border-t border-slate-800 px-1 py-2 flex justify-around items-center z-20">
+    <button onclick="switchTab('cabinet')" id="tab-cabinet" class="flex flex-col items-center text-blue-400 font-bold text-[11px] space-y-0.5 w-16">
+      <span class="text-base">📊</span>
+      <span>Оценки</span>
+    </button>
+    <button onclick="switchTab('schedule')" id="tab-schedule" class="flex flex-col items-center text-slate-400 font-medium text-[11px] space-y-0.5 w-16">
+      <span class="text-base">📅</span>
+      <span>Пары</span>
+    </button>
+    <button onclick="switchTab('hw')" id="tab-hw" class="flex flex-col items-center text-slate-400 font-medium text-[11px] space-y-0.5 w-16">
+      <span class="text-base">📚</span>
+      <span>ДЗ</span>
+    </button>
+    <button onclick="switchTab('attendance')" id="tab-attendance" class="flex flex-col items-center text-slate-400 font-medium text-[11px] space-y-0.5 w-16">
+      <span class="text-base">🙋‍♂️</span>
+      <span>Опрос</span>
+    </button>
+    <button onclick="switchTab('more')" id="tab-more" class="flex flex-col items-center text-slate-400 font-medium text-[11px] space-y-0.5 w-16">
+      <span class="text-base">🗂️</span>
+      <span>Ещё</span>
+    </button>
+  </nav>
+
+
+  <script>
+    const tg = window.Telegram?.WebApp;
+    const haptic = (type = 'light') => {
+      try {
+        if (type === 'success') tg?.HapticFeedback?.notificationOccurred('success');
+        else if (type === 'selection_changed') tg?.HapticFeedback?.selectionChanged();
+        else tg?.HapticFeedback?.impactOccurred(type);
+      } catch(e){}
+    };
+
+    if (tg) {
+      tg.expand();
+      if (tg.disableVerticalSwipes) tg.disableVerticalSwipes();
+      const platform = tg.platform || '';
+      const isMobile = ['ios', 'android'].includes(platform) || /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+      if (isMobile && tg.requestFullscreen) {
+        tg.requestFullscreen();
+      }
+    }
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const tgId = urlParams.get('tg_id') || tg?.initDataUnsafe?.user?.id || 0;
+
+    let currentUser = null;
+    let allAnnouncements = [];
+    let dynamicSchedule = {};
+
+    // ФУНКЦИЯ ВЫЗОВА СИНЕГО ЭКРАНА СМЕРТИ (BSOD)
+    function showBSOD(code, detail) {
+      document.getElementById('app-root').classList.add('hidden');
+      document.getElementById('bsod-code').innerText = code || 'ERR_CRITICAL_PANIC';
+      document.getElementById('bsod-source').innerText = detail || 'diary_kernel_vvf.sys';
+      const overlay = document.getElementById('bsod-overlay');
+      overlay.classList.remove('hidden');
+      overlay.classList.add('flex');
+
+      let pct = 0;
+      const counter = document.getElementById('bsod-pct');
+      counter.innerText = '0';
+      const intv = setInterval(() => {
+        pct += Math.floor(Math.random() * 18) + 8;
+        if (pct >= 100) {
+          pct = 100;
+          clearInterval(intv);
+        }
+        counter.innerText = pct;
+      }, 220);
+    }
+
+    function goToAdminPanel() {
+      haptic('medium');
+      window.location.href = `/admin?tg_id=${currentUser ? currentUser.tg_id : tgId}`;
+    }
+
+    async function init() {
+      try {
+        const userRes = await fetch(`/api/me?tg_id=${tgId}`, {
+          headers: { 'X-TG-INIT-DATA': tg?.initData || '' }
+        });
+        if (!userRes.ok) {
+          const errData = await userRes.json().catch(() => ({}));
+          return showBSOD(errData.detail?.error_code || 'ERR_AUTH_FORBIDDEN', errData.detail?.message || 'Access Denied');
+        }
+        currentUser = await userRes.json();
+
+        // Проверка техработ
+        if (currentUser.maintenance_mode && currentUser.role !== 'admin') {
+          const overlay = document.getElementById('maintenance-overlay');
+          overlay.classList.remove('hidden');
+          overlay.classList.add('flex');
+          document.getElementById('app-root').classList.add('hidden');
+
+          if (currentUser.maint_mode === 'emergency') {
+            document.getElementById('maint-icon').innerText = '⚠️';
+            document.getElementById('maint-title').innerText = '503 SERVICE UNAVAILABLE';
+            document.getElementById('maint-desc').innerText = 'Unexpected technical difficulties. Our system is undergoing emergency maintenance. Please try again later.';
+            document.getElementById('maint-badge').innerText = 'HTTP 503 • RETRY_LATER';
+          } else {
+            document.getElementById('maint-icon').innerText = '🛠️';
+            document.getElementById('maint-title').innerText = 'Плановые работы';
+            document.getElementById('maint-desc').innerText = 'Идет обновление оценок и расписания.';
+            document.getElementById('maint-badge').innerText = currentUser.maint_until ? `Завершение: ${currentUser.maint_until}` : 'Скоро вернемся в строй';
+          }
+          return;
+        }
+
+        updateAttestationBanner(currentUser.attestation_mode);
+
+        if (currentUser.visibility?.hide_schedule && currentUser.role !== 'admin') {
+          document.getElementById('tab-schedule')?.classList.add('hidden');
+        }
+        if (currentUser.visibility?.hide_news) {
+          document.getElementById('latest-news-card')?.classList.add('hidden');
+        }
+
+        document.getElementById('user-name').innerText = currentUser.full_name;
+        const cleanName = currentUser.full_name.replace(/[^\p{L}\s]/gu, '').trim();
+        const initials = cleanName.split(/\s+/).map(n => n[0]).join('').slice(0, 2).toUpperCase();
+        document.getElementById('avatar').innerText = initials || '🎓';
+
+        if (currentUser.is_vip) {
+          document.getElementById('vip-badge')?.classList.remove('hidden');
+        }
+
+        if (currentUser.role === 'admin' || currentUser.is_admin) {
+          document.getElementById('user-badge').innerText = '👑 Администратор • Все группы';
+          document.getElementById('btn-go-admin')?.classList.remove('hidden');
+        } else if (currentUser.role === 'starosta' || currentUser.is_starosta) {
+          document.getElementById('user-badge').innerText = `⭐ Староста • ${currentUser.group_name}`;
+          document.getElementById('btn-go-admin')?.classList.remove('hidden');
+        } else if (currentUser.is_vip) {
+          document.getElementById('user-badge').innerText = `🌟 VIP-студент • ${currentUser.group_name}`;
+        } else {
+          document.getElementById('user-badge').innerText = `🎓 Студент • ${currentUser.group_name}`;
+        }
+
+
+        document.getElementById('notif-mode-select').value = currentUser.notification_mode || 'batch_3h';
+
+        loadLatestNews();
+        loadCabinetOverview();
+        loadSchedule();
+
+      } catch (err) {
+        showBSOD('ERR_CLIENT_CRASH', err.message);
+      }
+    }
+// Тематические градиенты для номеров пар (1..5)
+const PAIR_THEMES = {
+  1: { grad: 'from-blue-600 to-cyan-500', border: 'border-blue-500/60' },
+  2: { grad: 'from-emerald-600 to-teal-500', border: 'border-emerald-500/60' },
+  3: { grad: 'from-purple-600 to-indigo-500', border: 'border-purple-500/60' },
+  4: { grad: 'from-amber-600 to-orange-500', border: 'border-amber-500/60' },
+  5: { grad: 'from-rose-600 to-pink-500', border: 'border-rose-500/60' }
+};
+
+const SUBJ_EMOJI = {
+  "физика": "⚛️", "математика": "📐", "информатика": "💻",
+  "русский": "🇷🇺", "история": "📜", "химия": "🧪",
+  "опд": "📖", "обзр": "🛡️", "физическая": "🏃", "иностр": "🇬🇧"
+};
+
+// Семестровое состояние расписания (соответствует screenshot 4: Октябрь 2026, 9-я неделя)
+let currentAcademicWeek = 9;
+const TOTAL_ACADEMIC_WEEKS = 18;
+let selectedDateISO = "2026-10-31"; // Суббота 31 октября 2026 года (как на скриншоте)
+let selectedWeekDay = 'СБ';
+let currentWeekSchedule = [];
+let calViewDate = new Date(2026, 9, 31); // Месяц 9 = Октябрь
+
+// Список месяцев на русском
+const MONTH_NAMES = [
+  "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
+  "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"
+];
+
+// Базовая дата начала осеннего семестра (понедельник 1 сентября 2026)
+const SEMESTER_START = new Date(2026, 8, 1);
+
+function getWeekNumberFromDate(d) {
+  // Вычисляем номер учебной недели относительно 1 сентября
+  const oneJan = new Date(d.getFullYear(), 8, 1);
+  const dayOffset = (oneJan.getDay() + 6) % 7;
+  const startMonday = new Date(oneJan.getTime() - dayOffset * 86400000);
+  const diffDays = Math.floor((d.getTime() - startMonday.getTime()) / 86400000);
+  const weekNum = Math.floor(diffDays / 7) + 1;
+  return Math.max(1, Math.min(TOTAL_ACADEMIC_WEEKS, weekNum));
+}
+
+function getWeekRangeText(weekNum) {
+  // Начало недели (понедельник) для учебной недели
+  const startMon = new Date(2026, 7, 31 + (weekNum - 1) * 7);
+  const endSun = new Date(startMon.getTime() + 6 * 86400000);
+  const f = (d) => String(d.getDate()).padStart(2, '0') + '.' + String(d.getMonth() + 1).padStart(2, '0');
+  return `${f(startMon)}–${f(endSun)}`;
+}
+
+async function loadSchedule(targetWeek = null) {
+  haptic('light');
+  if (targetWeek !== null) currentAcademicWeek = targetWeek;
+
+  // Обновляем прогресс-бар: "Учебная неделя X из 18" и процент
+  const pct = Math.round((currentAcademicWeek / TOTAL_ACADEMIC_WEEKS) * 100);
+  const weekTitleEl = document.getElementById('sch-semester-week');
+  const pctEl = document.getElementById('sch-semester-pct');
+  const barEl = document.getElementById('sch-semester-bar');
+  if (weekTitleEl) weekTitleEl.innerText = `Учебная неделя ${currentAcademicWeek} из ${TOTAL_ACADEMIC_WEEKS}`;
+  if (pctEl) pctEl.innerText = `${pct}%`;
+  if (barEl) barEl.style.width = `${pct}%`;
+
+  const weekRange = getWeekRangeText(currentAcademicWeek);
+  const weekLabelEl = document.getElementById('sch-current-week-label');
+  if (weekLabelEl) weekLabelEl.innerText = `Неделя ${currentAcademicWeek} · ${weekRange}`;
+
+  try {
+    const res = await fetch(`/api/schedule?week=${currentAcademicWeek}`);
+    const data = await res.json();
+    currentWeekSchedule = data.items || [];
+    renderWeekStrip();
+    renderScheduleDayCards();
+  } catch(e) {
+    renderWeekStrip();
+    renderScheduleDayCards();
+  }
+}
+
+function renderWeekStrip() {
+  const strip = document.getElementById('week-calendar-strip');
+  if (!strip) return;
+
+  // Понедельник выбранной учебной недели
+  const startMon = new Date(2026, 7, 31 + (currentAcademicWeek - 1) * 7);
+  const daysMeta = ['ПН', 'ВТ', 'СР', 'ЧТ', 'ПТ', 'СБ', 'ВС'];
+  const days = [];
+
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(startMon.getTime() + i * 86400000);
+    const code = daysMeta[i];
+    const num = d.getDate();
+    const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const full = `${String(num).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}`;
+    // Проверяем, есть ли пары в этот день в расписании
+    const hasPairs = currentWeekSchedule.some(p => p.day === code);
+    days.push({ code, num, full, iso, hasPairs });
+  }
+
+  strip.innerHTML = days.map(d => {
+    const isActive = (d.iso === selectedDateISO || d.code === selectedWeekDay);
+    // Точно как на скриншоте: активный день - сочная синяя капсула
+    const activeClass = isActive
+      ? 'bg-blue-600 text-white font-bold shadow-lg shadow-blue-500/40 rounded-2xl'
+      : 'glass text-slate-400 hover:text-white rounded-2xl';
+    
+    // Точка-индикатор наличия пар сверху
+    const dot = d.hasPairs
+      ? `<span class="w-1.5 h-1.5 rounded-full ${isActive ? 'bg-white' : 'bg-blue-500'} mb-1"></span>`
+      : `<span class="w-1.5 h-1.5 mb-1"></span>`;
+
+    return `
+      <button onclick="selectDayFromStrip('${d.code}', '${d.full}', '${d.iso}')" 
+              class="flex flex-col items-center py-2.5 px-1 active:scale-95 transition ${activeClass}">
+        ${dot}
+        <span class="text-[10px] uppercase font-bold tracking-tight">${d.code.toLowerCase()}</span>
+        <span class="text-sm font-black mt-0.5">${d.num}</span>
+      </button>
+    `;
+  }).join('');
+}
+
+function selectDayFromStrip(dayCode, fullDate, iso) {
+  haptic('selection_changed');
+  selectedWeekDay = dayCode;
+  selectedDateISO = iso;
+  document.getElementById('active-day-fullname').innerText = `${getDayName(dayCode)}, ${fullDate}.2026`;
+  renderWeekStrip();
+  renderScheduleDayCards();
+}
+
+function getDayName(code) {
+  const names = { 'ПН':'Понедельник', 'ВТ':'Вторник', 'СР':'Среда', 'ЧТ':'Четверг', 'ПТ':'Пятница', 'СБ':'Суббота', 'ВС':'Воскресенье' };
+  return names[code] || code;
+}
+
+function renderScheduleDayCards() {
+  const container = document.getElementById('schedule-cards-list');
+  if (!container) return;
+  const dayPairs = currentWeekSchedule.filter(p => p.day === selectedWeekDay);
+
+  if (!dayPairs.length) {
+    container.innerHTML = `
+      <div class="text-center py-12 glass rounded-2xl border border-slate-800 space-y-2">
+        <div class="text-2xl">🎉</div>
+        <div class="font-bold text-white text-xs">Пар нет, выходной!</div>
+        <p class="text-[10px] text-slate-400">На этот день занятия в расписании не запланированы</p>
+      </div>
+    `;
+    return;
+  }
+
+  container.innerHTML = dayPairs.map((p, i) => {
+    const pairNum = p.pair_number || (i + 1);
+    const theme = PAIR_THEMES[pairNum] || PAIR_THEMES[1];
+    let emoji = '📖';
+    const subjLower = (p.subject_name || '').toLowerCase();
+    for (const [k, em] of Object.entries(SUBJ_EMOJI)) {
+      if (subjLower.includes(k)) { emoji = em; break; }
+    }
+
+    const typeBadge = p.lesson_type === 'лек.' || p.lesson_type === 'Лекция'
+      ? '<span class="px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 text-[9px] font-bold border border-blue-500/30">ЛЕК</span>'
+      : (p.lesson_type === 'лаб.' || p.lesson_type === 'Лабораторная'
+        ? '<span class="px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 text-[9px] font-bold border border-purple-500/30">ЛАБ</span>'
+        : '<span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-bold border border-emerald-500/30">ПР</span>');
+
+    return `
+      <div class="glass p-3.5 rounded-2xl flex items-center justify-between border ${theme.border} shadow-sm relative overflow-hidden active:scale-[0.99] transition">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-10 h-10 shrink-0 rounded-2xl bg-gradient-to-tr ${theme.grad} text-white font-black flex items-center justify-center text-sm shadow-md">
+            ${pairNum}
+          </div>
+          <div class="min-w-0">
+            <div class="text-[10px] text-slate-400 font-bold uppercase tracking-wider">${p.start_time || '08:30'} – ${p.end_time || '10:00'}</div>
+            <div class="font-bold text-xs text-white truncate flex items-center gap-1.5 mt-0.5">
+              <span>${emoji}</span>
+              <span>${p.subject_name}</span>
+              ${typeBadge}
+            </div>
+            <div class="text-[10px] text-slate-400 mt-0.5 flex items-center gap-1.5">
+              <span>ауд. <b class="text-white">${p.room || '415'}</b></span>
+              <span>•</span>
+              <span class="truncate">${p.teacher || 'Преподаватель кафедры'}</span>
+            </div>
+          </div>
+        </div>
+        <span class="text-slate-500 text-sm font-bold pl-2">›</span>
+      </div>
+    `;
+  }).join('');
+}
+
+// --- ИНТЕРАКТИВНЫЙ КАЛЕНДАРЬ МЕСЯЦА (image_20920652.jpeg) ---
+function openCalendarModal() {
+  haptic('medium');
+  const modal = document.getElementById('calendar-modal');
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+  renderCalendarGrid();
+}
+
+function closeCalendarModal() {
+  const modal = document.getElementById('calendar-modal');
+  modal.classList.add('hidden');
+  modal.classList.remove('flex');
+}
+
+function navCalendarMonth(delta) {
+  haptic('light');
+  calViewDate.setMonth(calViewDate.getMonth() + delta);
+  renderCalendarGrid();
+}
+
+function renderCalendarGrid() {
+  const y = calViewDate.getFullYear();
+  const m = calViewDate.getMonth();
+  document.getElementById('cal-month-title').innerText = `${MONTH_NAMES[m]} ${y}`;
+
+  const firstDay = new Date(y, m, 1);
+  const startOffset = (firstDay.getDay() + 6) % 7; // ПН = 0, ВС = 6
+  const daysInMonth = new Date(y, m + 1, 0).getDate();
+
+  const grid = document.getElementById('cal-days-grid');
+  let html = '';
+
+  // Пустые ячейки смещения
+  for (let i = 0; i < startOffset; i++) {
+    html += '<div class="py-2.5"></div>';
+  }
+
+  // Ячейки дней месяца
+  for (let d = 1; d <= daysInMonth; d++) {
+    const iso = `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const isSelected = (iso === selectedDateISO);
+    const dayDate = new Date(y, m, d);
+    const isWeekend = (dayDate.getDay() === 0);
+
+    const cellClass = isSelected
+      ? 'bg-blue-600 text-white font-black rounded-xl shadow-lg shadow-blue-500/40 active:scale-95'
+      : (isWeekend ? 'text-slate-500 hover:bg-slate-800/80 rounded-xl active:scale-95' : 'text-slate-200 hover:bg-slate-800 rounded-xl active:scale-95');
+
+    html += `
+      <button onclick="selectDateFromCalendar('${iso}', ${y}, ${m}, ${d})" class="py-2 flex items-center justify-center transition font-bold ${cellClass}">
+        ${d}
+      </button>
+    `;
+  }
+
+  grid.innerHTML = html;
+}
+
+function selectDateFromCalendar(iso, y, m, d) {
+  haptic('selection_changed');
+  selectedDateISO = iso;
+  const pickedDate = new Date(y, m, d);
+  const weekdayMeta = ['ВС', 'ПН', 'ВТ', 'СР', 'ЧТ', 'ПТ', 'СБ'];
+  selectedWeekDay = weekdayMeta[pickedDate.getDay()];
+
+  // Вычисляем номер учебной недели
+  currentAcademicWeek = getWeekNumberFromDate(pickedDate);
+
+  const fullStr = `${String(d).padStart(2, '0')}.${String(m + 1).padStart(2, '0')}`;
+  document.getElementById('active-day-fullname').innerText = `${getDayName(selectedWeekDay)}, ${fullStr}.${y}`;
+
+  closeCalendarModal();
+  loadSchedule(currentAcademicWeek);
+}
+
+function selectTodayInCalendar() {
+  const now = new Date();
+  selectDateFromCalendar(
+    `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`,
+    now.getFullYear(), now.getMonth(), now.getDate()
+  );
+}
+
+// --- МОДАЛКА ВЫБОРА УЧЕБНОЙ НЕДЕЛИ ---
+function openWeekPickerModal() {
+  haptic('light');
+  const modal = document.getElementById('week-picker-modal');
+  const list = document.getElementById('week-picker-list');
+
+  let html = '';
+  for (let w = 1; w <= TOTAL_ACADEMIC_WEEKS; w++) {
+    const range = getWeekRangeText(w);
+    const isCurrent = (w === currentAcademicWeek);
+    html += `
+      <button onclick="selectAcademicWeek(${w})" class="w-full p-3 rounded-2xl flex items-center justify-between transition ${isCurrent ? 'bg-blue-600 text-white font-black shadow-md' : 'glass text-slate-300 hover:text-white'}">
+        <div class="flex items-center gap-2">
+          <span>📅</span>
+          <span class="text-xs">Неделя ${w}</span>
+        </div>
+        <span class="text-[10px] opacity-80 font-mono">${range}</span>
+      </button>
+    `;
+  }
+  list.innerHTML = html;
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+}
+
+function closeWeekPickerModal() {
+  const modal = document.getElementById('week-picker-modal');
+  modal.classList.add('hidden');
+  modal.classList.remove('flex');
+}
+
+function selectAcademicWeek(w) {
+  haptic('selection_changed');
+  currentAcademicWeek = w;
+  closeWeekPickerModal();
+  loadSchedule(w);
+}
+
+function jumpToNextPair() {
+  haptic('medium');
+  alert(`🔍 Переход к ближайшей паре недели ${currentAcademicWeek}`);
+  const list = document.getElementById('schedule-cards-list');
+  if (list && list.firstElementChild) {
+    list.firstElementChild.scrollIntoView({ behavior: 'smooth' });
+  }
+}
+
+    // 1. СЛУШАТЕЛЬ ОБРЫВА ИНТЕРНЕТА У СТУДЕНТА
+window.addEventListener('offline', () => {
+  showBSOD('ERR_INTERNET_DISCONNECTED', 'net_adapter_carrier_loss.sys');
+});
+
+// 2. УМНЫЙ ПЕРЕХВАТЧИК ЗАПРОСОВ (FETCH WATCHDOG)
+// Если сервер лег (500, 502, 503) или нет ответа за 8 секунд — мгновенно бьет BSOD!
+const originalFetch = window.fetch;
+window.fetch = async function(...args) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 8500); // 8.5 сек таймаут
+
+  try {
+    const config = args[1] || {};
+    config.signal = controller.signal;
+    args[1] = config;
+
+    const response = await originalFetch(...args);
+    clearTimeout(timeoutId);
+
+    // Если хостинг упал с 502 Bad Gateway / 500 / 503
+    if (response.status >= 500) {
+      showBSOD(`HTTP_FATAL_${response.status}`, 'bothost_proxy_gateway.sys');
+      return response;
+    }
+    return response;
+  } catch (err) {
+    clearTimeout(timeoutId);
+    if (err.name === 'AbortError') {
+      showBSOD('ERR_CONNECTION_TIMED_OUT', 'watchdog_server_timeout.sys');
+    } else {
+      showBSOD('ERR_NETWORK_IO_PANIC', 'socket_handshake_fault.sys');
+    }
+    throw err;
+  }
+};
+    function updateAttestationBanner(mode) {
+      const banner = document.getElementById('attestation-banner');
+      if (!banner) return;
+      if (mode === 'prep') {
+        banner.classList.remove('hidden');
+        banner.className = "bg-gradient-to-r from-amber-950 to-orange-950 border border-amber-500/50 p-3.5 rounded-2xl shadow-lg";
+        banner.innerHTML = `
+          <div class="flex items-center gap-2 text-amber-400 font-bold text-xs uppercase tracking-wider">
+            <span>⏳</span><span>Подготовка к контрольной неделе</span>
+          </div>
+          <p class="text-xs text-slate-300 mt-1 leading-relaxed">
+            Скоро срез успеваемости. Проверьте предметы: балл должен быть ≥ 3.5, а посещаемость ≥ 50%.
+          </p>
+        `;
+      } else if (mode === 'active') {
+        banner.classList.remove('hidden');
+        banner.className = "bg-gradient-to-r from-rose-950 to-red-950 border border-rose-500/50 p-3.5 rounded-2xl shadow-lg";
+        banner.innerHTML = `
+          <div class="flex items-center gap-2 text-rose-400 font-bold text-xs uppercase tracking-wider">
+            <span>⚠️</span><span>Идет контрольная неделя!</span>
+          </div>
+          <p class="text-xs text-slate-300 mt-1 leading-relaxed">
+            Срочно закройте долги и отработайте пропуски. Предметы под угрозой неаттестации выделены красным.
+          </p>
+        `;
+      } else {
+        banner.classList.add('hidden');
+      }
+    }
+
+    async function loadCabinetOverview() {
+      try {
+        const res = await fetch(`/api/student/overview?user_id=${currentUser.id}&tg_id=${currentUser.tg_id}`, {
+          headers: { 'X-TG-INIT-DATA': tg?.initData || '' }
+        });
+        if (!res.ok) throw new Error("Не удалось получить данные успеваемости");
+        const data = await res.json();
+
+        const myAvg = data.stats.overall_avg ? data.stats.overall_avg.toFixed(2) : '—';
+          if (document.getElementById('overall-avg')) document.getElementById('overall-avg').innerText = myAvg;
+          if (document.getElementById('my-avg-stat')) document.getElementById('my-avg-stat').innerText = myAvg;
+          if (document.getElementById('overall-n')) document.getElementById('overall-n').innerText = data.stats.total_n;
+          if (document.getElementById('overall-u')) document.getElementById('overall-u').innerText = data.stats.total_u;
+          if (document.getElementById('overall-o')) document.getElementById('overall-o').innerText = data.stats.total_o;
+
+        const container = document.getElementById('subjects-cards-list');
+        container.innerHTML = data.subjects.map(s => {
+          const avgDisplay = s.avg_grade ? s.avg_grade.toFixed(2) : '—';
+          const avgColor = s.avg_grade ? (s.avg_grade >= 4.5 ? 'text-emerald-400' : (s.avg_grade >= 3.5 ? 'text-blue-400' : 'text-amber-400')) : 'text-slate-400';
+
+          let attestationBadge = '';
+          let cardBorder = 'border-slate-800';
+
+          if (currentUser.attestation_mode && currentUser.attestation_mode !== 'none') {
+            if (s.attestation_status === 'no_data') {
+              attestationBadge = `<span class="mt-1 inline-block text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-800 text-slate-400 border border-slate-700">⏳ Оценок нет</span>`;
+            } else if (s.attestation_status === 'danger') {
+              if (currentUser.attestation_mode === 'prep') {
+                attestationBadge = `<span class="mt-1 inline-block text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-400 border border-amber-500/30">⚠️ Подтянуть (балл < 3.5 или пропуски)</span>`;
+                cardBorder = 'border-amber-500/80 shadow-amber-900/20';
+              } else {
+                attestationBadge = `<span class="mt-1 inline-block text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-500/20 text-rose-400 border border-rose-500/30">🚨 Риск неаттестации</span>`;
+                cardBorder = 'border-rose-500/80 shadow-rose-900/20';
+              }
+            } else {
+              attestationBadge = `<span class="mt-1 inline-block text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">✅ Аттестован</span>`;
+            }
+          }
+
+          const gradesBadges = s.lessons.filter(l => l.value).map(l => `
+            <span class="px-2 h-6 rounded-lg text-[10px] font-black flex items-center justify-center ${getBadgeColor(l.value)}">${l.value}</span>
+          `).join('') || '<span class="text-[11px] text-slate-500">Нет отметок</span>';
+
+          const detailsRows = s.lessons.map(l => `
+            <div class="flex items-center justify-between py-1.5 border-b border-slate-800 last:border-none text-xs">
+              <div>
+                <div class="text-[10px] text-blue-400 font-semibold">${l.date} • ${l.type}</div>
+                <div class="text-slate-200 text-xs">${l.topic}</div>
+                ${l.comment ? `<div class="text-[10px] text-rose-400 mt-0.5">💬 ${l.comment}</div>` : ''}
+              </div>
+              <span class="px-2 h-7 rounded-lg text-xs font-black flex items-center justify-center ${getBadgeColor(l.value)}">${l.value || '·'}</span>
+            </div>
+          `).join('') || '<div class="text-slate-500 text-xs py-1">Пока нет занятий</div>';
+
+          const targetPass = s.avg_grade && s.avg_grade >= 4.0 && s.debts === 0 && s.attendance_pct >= 50;
+          const autoText = targetPass 
+            ? '🎯 Автомат на «4/5»: отлично, ты проходишь на автомат!' 
+            : `💡 Посещаемость: ${s.attendance_pct}% (нужно ≥50%). Для автомата нужен балл ≥4.0 без долгов.`;
+
+          return `
+            <div class="glass p-3.5 rounded-2xl shadow-sm border ${cardBorder} transition-all">
+              <div class="flex justify-between items-center cursor-pointer" onclick="toggleSubjectDetails(${s.subject_id})">
+                <div>
+                  <h3 class="font-bold text-xs text-white">${s.subject_name}</h3>
+                  ${attestationBadge}
+                  <div class="flex items-center gap-1 mt-2 flex-wrap">${gradesBadges}</div>
+                </div>
+                <div class="text-right pl-3">
+                  <div class="text-[9px] uppercase font-bold text-slate-400">Ср. балл</div>
+                  <div class="text-base font-black ${avgColor}">${avgDisplay}</div>
+                  <span id="chevron-${s.subject_id}" class="text-[10px] text-slate-400 block mt-1 transition-transform">▼</span>
+                </div>
+              </div>
+              <div id="details-${s.subject_id}" class="hidden mt-3 pt-3 border-t border-slate-800/80 space-y-2 pop-in">
+                <div class="bg-slate-800/60 p-2.5 rounded-xl border border-slate-700/60 text-[11px] space-y-1">
+                  <div class="font-bold text-amber-300">${autoText}</div>
+                </div>
+                <div class="pt-1">${detailsRows}</div>
+              </div>
+            </div>
+          `;
+        }).join('');
+      } catch(e) {
+        showBSOD('ERR_LOAD_OVERVIEW_FAIL', e.message);
+      }
+    }
+
+    async function loadSubjectMaterials(subjId) {
+      const container = document.getElementById(`mat-list-${subjId}`);
+      if (!container.classList.contains('hidden')) {
+        container.classList.add('hidden');
+        return;
+      }
+      container.classList.remove('hidden');
+      container.innerHTML = '<div class="text-slate-400 text-[11px] py-1">Загрузка материалов...</div>';
+
+      try {
+        const res = await fetch(`/api/materials/${subjId}`, {
+          headers: { 'X-TG-INIT-DATA': tg?.initData || '' }
+        });
+        const items = await res.json();
+        if (items.length === 0) {
+          container.innerHTML = '<div class="text-slate-500 text-[11px] py-1">Материалы пока не добавлены.</div>';
+          return;
+        }
+
+        container.innerHTML = items.map(m => `
+          <div class="p-2 rounded-xl bg-slate-900 border border-slate-700/80 flex justify-between items-center text-xs">
+            <span class="font-medium text-slate-200 truncate max-w-[200px]">${m.title}</span>
+            ${m.is_locked 
+              ? `<span class="text-[10px] text-amber-400 font-bold px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/20">VIP Only</span>`
+              : `<a href="${m.url}" target="_blank" class="px-2.5 py-1 bg-blue-600 text-white rounded-lg font-bold text-[10px] active:scale-95">Скачать</a>`
+            }
+          </div>
+        `).join('');
+      } catch(e) {
+        container.innerHTML = '<div class="text-rose-400 text-[11px]">Ошибка загрузки</div>';
+      }
+    }
+
+    function toggleSubjectDetails(subjId) {
+      haptic('light');
+      const box = document.getElementById(`details-${subjId}`);
+      const chevron = document.getElementById(`chevron-${subjId}`);
+      if (box && chevron) {
+        if (box.classList.contains('hidden')) {
+          box.classList.remove('hidden');
+          chevron.innerText = '▲';
+        } else {
+          box.classList.add('hidden');
+          chevron.innerText = '▼';
+        }
+      }
+    }
+
+    async function loadSchedule() {
+      haptic('light');
+      try {
+        // 1. Узнаем текущую неделю
+        const weeksRes = await fetch('/api/schedule/weeks');
+        const weeksData = await weeksRes.json();
+        const currentWeek = weeksData.current_week;
+
+        document.getElementById('sch-week-title').innerText = `${currentWeek}-я неделя`;
+        
+        // 2. Обновляем выпадающий список недель
+        const select = document.getElementById('sch-week-select');
+        select.innerHTML = `<option value="${currentWeek}" selected>Текущая (${currentWeek})</option>`;
+        weeksData.available_weeks.forEach(w => {
+          if (w !== currentWeek) select.innerHTML += `<option value="${w}">${w} неделя</option>`;
+        });
+
+        // 3. Загружаем пары на текущую неделю
+        await fetchWeekData(currentWeek);
+      } catch(e) {
+        console.error("Ошибка загрузки расписания:", e);
+      }
+    }
+
+    async function changeScheduleWeek(weekNum) {
+      haptic('light');
+      document.getElementById('sch-week-title').innerText = `${weekNum}-я неделя`;
+      await fetchWeekData(weekNum);
+    }
+
+    async function fetchWeekData(weekNum) {
+      const res = await fetch(`/api/schedule/week/${weekNum}`);
+      const data = await res.json();
+
+      currentWeekSchedule = [];
+      // Бэкенд отдает данные по дням (data.days), собираем их обратно в массив
+      for (const dayCode in data.days) {
+        data.days[dayCode].forEach(p => {
+          currentWeekSchedule.push({
+            day: dayCode,
+            pair_number: p.pair_number,
+            time: p.time,
+            subject_name: p.subject_name,
+            lesson_type: p.lesson_type,
+            teacher: p.teacher,
+            room: p.room,
+            status: p.status
+          });
+        });
+      }
+      renderWeekStrip();
+      renderScheduleDayCards();
+    }
+
+    function selectScheduleDay(day) {
+      haptic('selection_changed');
+      ['ПН','ВТ','СР','ЧТ','ПТ','СБ'].forEach(d => {
+        const btn = document.getElementById(`s-day-${d}`);
+        if (btn) btn.className = (d === day) ? 'px-3 py-1.5 rounded-xl font-bold bg-blue-600 text-white' : 'px-3 py-1.5 rounded-xl font-bold glass text-slate-400';
+      });
+
+      const cards = dynamicSchedule[day] || [];
+      const container = document.getElementById('schedule-cards');
+      if (container) {
+        container.innerHTML = cards.length ? cards.map(p => `
+          <div class="glass p-3.5 rounded-2xl flex items-center justify-between border border-slate-700/60 shadow-sm pop-in">
+            <div>
+              <div class="text-[10px] text-blue-400 font-bold uppercase tracking-wider">${p.time} • ${p.lesson_type}</div>
+              <div class="font-bold text-xs text-white mt-0.5">${p.subject_name}</div>
+              <div class="text-[11px] text-slate-400 mt-0.5">${p.teacher}</div>
+            </div>
+            <div class="text-right">
+              <span class="px-2.5 py-1 rounded-xl bg-slate-800 border border-slate-700 text-xs font-black text-amber-300">
+                ${p.room}
+              </span>
+            </div>
+          </div>
+        `).join('') : '<div class="text-center py-8 text-xs text-slate-500">Пар нет, можно отдыхать! 🎉</div>';
+      }
+    }
+
+    async function openSettingsModal() {
+      haptic('light');
+      const gRes = await fetch('/api/group-stats');
+      const stats = await gRes.json().catch(() => ({}));
+      document.getElementById('group-avg-stat').innerText = stats.group_avg ? stats.group_avg.toFixed(2) : '—';
+
+      // Заполняем элементы текущими настройками пользователя
+      if (currentUser) {
+        document.getElementById('notif-mode-select').value = currentUser.notification_mode || 'batch_3h';
+        const s = currentUser.settings || {};
+        document.getElementById('set-notify-pair').checked = !!s.notify_next_pair;
+        document.getElementById('set-next-pair-min').value = s.next_pair_min || 15;
+        document.getElementById('set-notify-tomorrow').checked = !!s.notify_tomorrow;
+        document.getElementById('set-tomorrow-time').value = s.tomorrow_time || '20:00';
+        document.getElementById('set-notify-hw').checked = !!s.notify_hw_tomorrow;
+        document.getElementById('set-hw-time').value = s.hw_tomorrow_time || '19:30';
+        document.getElementById('set-quiet-mode').checked = !!s.quiet;
+        document.getElementById('set-theme').value = s.theme || 'dark';
+      }
+
+      document.getElementById('settings-modal')?.classList.remove('hidden');
+      document.getElementById('settings-modal')?.classList.add('flex');
+    }
+
+    function closeSettingsModal() {
+      document.getElementById('settings-modal')?.classList.add('hidden');
+      document.getElementById('settings-modal')?.classList.remove('flex');
+    }
+
+    async function saveUserSettingsAction() {
+      haptic('medium');
+      const payload = {
+        notification_mode: document.getElementById('notif-mode-select').value,
+        notify_next_pair: document.getElementById('set-notify-pair').checked,
+        next_pair_min: Number(document.getElementById('set-next-pair-min').value),
+        notify_tomorrow: document.getElementById('set-notify-tomorrow').checked,
+        tomorrow_time: document.getElementById('set-tomorrow-time').value,
+        notify_hw_tomorrow: document.getElementById('set-notify-hw').checked,
+        hw_tomorrow_time: document.getElementById('set-hw-time').value,
+        quiet: document.getElementById('set-quiet-mode').checked,
+        theme: document.getElementById('set-theme').value
+      };
+
+      try {
+        const res = await fetch(`/api/settings?tg_id=${currentUser.tg_id}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-TG-INIT-DATA': tg?.initData || '' },
+          body: JSON.stringify(payload)
+        });
+
+        if (res.ok) {
+          const data = await res.json();
+          currentUser.notification_mode = payload.notification_mode;
+          currentUser.settings = data.settings;
+          haptic('success');
+          alert('✅ Настройки успешно сохранены!');
+          closeSettingsModal();
+        } else {
+          const err = await res.json().catch(() => ({}));
+          alert(err.detail || 'Ошибка сохранения настроек');
+        }
+      } catch (e) {
+        alert('Ошибка связи с сервером: ' + e.message);
+      }
+    }
+
+    async function changeNotifMode(mode) {
+      haptic('medium');
+      await fetch('/api/settings/notifications', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-TG-INIT-DATA': tg?.initData || '' },
+        body: JSON.stringify({ tg_id: currentUser.tg_id, mode })
+      });
+    }
+
+    async function loadLatestNews() {
+      try {
+        const res = await fetch('/api/announcements');
+        allAnnouncements = await res.json();
+        if (allAnnouncements.length > 0) {
+          document.getElementById('news-title').innerText = allAnnouncements[0].title;
+          document.getElementById('news-text').innerText = allAnnouncements[0].text;
+        }
+      } catch(e){}
+    }
+
+    function openNewsArchiveModal() {
+      const list = document.getElementById('news-archive-list');
+      if (list) {
+        list.innerHTML = allAnnouncements.map(a => `
+          <div class="glass p-3 rounded-2xl border border-slate-800">
+            <div class="text-[10px] text-blue-400 font-bold mb-1">${a.date}</div>
+            <h4 class="font-bold text-xs text-white">${a.title}</h4>
+            <p class="text-xs text-slate-300 mt-1 whitespace-pre-wrap">${a.text}</p>
+          </div>
+        `).join('') || '<div class="text-center py-6 text-xs text-slate-500">Нет объявлений</div>';
+      }
+      document.getElementById('news-archive-modal')?.classList.remove('hidden');
+      document.getElementById('news-archive-modal')?.classList.add('flex');
+    }
+
+    function closeNewsArchiveModal() {
+      document.getElementById('news-archive-modal')?.classList.add('hidden');
+      document.getElementById('news-archive-modal')?.classList.remove('flex');
+    }
+
+      function switchTab(tab) {
+      haptic('light');
+      const views = ['cabinet', 'schedule', 'hw', 'attendance', 'more'];
+
+      views.forEach(v => {
+        document.getElementById(`view-${v}`)?.classList.add('hidden');
+        const tabBtn = document.getElementById(`tab-${v}`);
+        if (tabBtn) tabBtn.className = "flex flex-col items-center text-slate-400 font-medium text-[11px] space-y-0.5 w-16";
+      });
+
+      document.getElementById(`view-${tab}`)?.classList.remove('hidden');
+      const activeBtn = document.getElementById(`tab-${tab}`);
+      if (activeBtn) activeBtn.className = "flex flex-col items-center text-blue-400 font-bold text-[11px] space-y-0.5 w-16";
+
+      if (tab === 'cabinet') loadCabinetOverview();
+      if (tab === 'schedule') loadSchedule();
+      if (tab === 'hw') loadHomework();
+      if (tab === 'attendance') loadAttendanceToday();
+    }
+
+    // --- ЛОГИКА ДОМАШНИХ ЗАДАНИЙ И VIP ГДЗ ---
+    async function loadHomework() {
+      try {
+        const res = await fetch('/api/homework');
+        const data = await res.json();
+        const container = document.getElementById('hw-list-container');
+        if (!data.items || data.items.length === 0) {
+          container.innerHTML = `<div class="text-center py-8 text-xs text-slate-500">🎉 Для группы <b>${data.group_name}</b> нет активных домашних заданий!</div>`;
+          return;
+        }
+
+        container.innerHTML = data.items.map(item => {
+          let solutionBlock = '';
+          if (item.solution_text) {
+            solutionBlock = `
+              <div class="mt-2.5 p-2.5 bg-emerald-950/40 border border-emerald-500/40 rounded-xl text-xs space-y-1 pop-in">
+                <div class="font-bold text-emerald-300 flex items-center gap-1.5">
+                  <span>👑</span> <span>Готовое решение (VIP ГДЗ):</span>
+                </div>
+                <div class="text-slate-200 whitespace-pre-wrap leading-relaxed">${item.solution_text}</div>
+              </div>
+            `;
+          } else if (item.is_solution_locked) {
+            solutionBlock = `
+              <div class="mt-2.5 p-2 bg-amber-500/10 border border-amber-500/30 rounded-xl text-[11px] text-amber-300 font-semibold flex items-center justify-between">
+                <span class="flex items-center gap-1.5">🔒 Решение доступно по VIP-подписке</span>
+                <span class="text-[9px] uppercase px-1.5 py-0.5 bg-amber-500/20 rounded font-black text-amber-400">VIP</span>
+              </div>
+            `;
+          }
+
+          return `
+            <div class="glass p-3.5 rounded-2xl border ${item.is_done ? 'border-slate-800 opacity-60' : 'border-slate-700/80'} shadow-sm space-y-1.5 transition-all">
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <div class="text-[10px] text-blue-400 font-bold uppercase tracking-wider">${item.subject_emoji} ${item.subject_name} • ${item.due_date ? 'Срок: ' + item.due_date : 'Без срока'}</div>
+                  <h3 class="font-bold text-xs text-white ${item.is_done ? 'line-through text-slate-400' : ''}">${item.title}</h3>
+                </div>
+                <button onclick="toggleHwDone(${item.id}, ${!item.is_done})" class="px-2.5 py-1 rounded-xl text-[10px] font-bold border transition ${item.is_done ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-slate-800 text-slate-400 border-slate-700'}">
+                  ${item.is_done ? '✓ Сдано' : '○ Сдать'}
+                </button>
+              </div>
+              <p class="text-xs text-slate-300 whitespace-pre-wrap">${item.task_text}</p>
+              ${item.explanation ? `<div class="text-[11px] text-slate-400 italic">💡 ${item.explanation}</div>` : ''}
+              ${solutionBlock}
+            </div>
+          `;
+        }).join('');
+      } catch(e) {
+        showBSOD('ERR_LOAD_HOMEWORK_FAIL', e.message);
+      }
+    }
+
+    async function toggleHwDone(hwId, isDone) {
+      haptic('medium');
+      await fetch(`/api/homework/${hwId}/done`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ done: isDone })
+      });
+      loadHomework();
+    }
+
+    // --- ЛОГИКА ПОСЕЩАЕМОСТИ (С РЕАЛЬНЫМИ ПРЕДМЕТАМИ ВМЕСТО "1 ПАРА") ---
+    let todayLessonsCache = [];
+
+    async function loadAttendanceToday() {
+      try {
+        const res = await fetch('/api/attendance/today');
+        const data = await res.json();
+        const badge = document.getElementById('attendance-my-choice');
+        const pairsContainer = document.getElementById('attendance-pairs-container');
+        todayLessonsCache = data.lessons || [];
+
+        // Формируем информативный статус
+        if (data.submitted) {
+          if (data.status === 'full') {
+            badge.innerHTML = '<span class="text-emerald-400">🟢 Буду на всех парах</span>';
+          } else if (data.status === 'partial') {
+            const missingNums = data.missing_pairs || [];
+            const missingDescriptions = missingNums.map(n => {
+              const found = todayLessonsCache.find(l => l.pair_no === n);
+              return found ? `${n}. ${found.subject}` : `${n} пара`;
+            });
+            const text = missingDescriptions.length ? missingDescriptions.join(', ') : 'выборочные пары';
+            badge.innerHTML = `<span class="text-amber-400">🟡 Пропуск: ${text}</span>`;
+          } else if (data.status === 'none') {
+            badge.innerHTML = '<span class="text-rose-400">🔴 Не буду сегодня</span>';
+          }
+        } else {
+          badge.innerHTML = '<span class="text-slate-400">Не отмечен</span>';
+        }
+
+        // Рендерим чекбоксы с реальными названиями предметов
+        if (pairsContainer) {
+          if (todayLessonsCache.length > 0) {
+            pairsContainer.innerHTML = todayLessonsCache.map(l => {
+              const isChecked = (data.missing_pairs || []).includes(l.pair_no);
+              return `
+                <label class="flex items-center gap-2.5 p-2 rounded-xl bg-slate-900 border border-slate-700/80 cursor-pointer hover:bg-slate-800 transition">
+                  <input type="checkbox" data-pair="${l.pair_no}" data-name="${l.subject}" class="attendance-pair-cb accent-amber-500 rounded w-4 h-4" ${isChecked ? 'checked' : ''}>
+                  <span class="w-6 h-6 rounded-lg bg-amber-500/20 text-amber-300 font-bold flex items-center justify-center text-xs shrink-0">${l.pair_no}</span>
+                  <div class="min-w-0 flex-1">
+                    <div class="font-bold text-xs text-white truncate">${l.subject}</div>
+                    <div class="text-[10px] text-slate-400 font-mono">${l.start || ''}–${l.end || ''} • ауд. ${l.room || '415'}</div>
+                  </div>
+                </label>
+              `;
+            }).join('');
+          } else {
+            // Выходной или расписание пустое на сегодня
+            pairsContainer.innerHTML = `
+              <div class="text-[11px] text-slate-400 py-2 text-center bg-slate-900/60 rounded-xl border border-slate-800">
+                🎉 На сегодня пар в расписании нет. При необходимости выберите пару:
+              </div>
+              <div class="grid grid-cols-2 gap-1.5 pt-1">
+                ${[1, 2, 3, 4].map(p => `
+                  <label class="flex items-center gap-2 p-2 rounded-xl bg-slate-900 border border-slate-800 cursor-pointer text-xs">
+                    <input type="checkbox" data-pair="${p}" data-name="${p} пара" class="attendance-pair-cb accent-amber-500 rounded w-4 h-4">
+                    <span class="text-slate-300">${p} пара</span>
+                  </label>
+                `).join('')}
+              </div>
+            `;
+          }
+        }
+      } catch(e) {
+        console.error("Ошибка загрузки опроса посещаемости:", e);
+      }
+    }
+
+    async function submitAttendanceChoice(status) {
+      haptic('success');
+      let missingPairs = [];
+      if (status === 'partial') {
+        const checkedBoxes = document.querySelectorAll('.attendance-pair-cb:checked');
+        missingPairs = Array.from(checkedBoxes).map(cb => parseInt(cb.getAttribute('data-pair') || cb.value));
+        if (missingPairs.length === 0 && todayLessonsCache.length > 0) {
+          alert('💡 Пожалуйста, отметьте галочками предметы, которые вы пропустите.');
+          return;
+        }
+      }
+
+      await fetch('/api/attendance/submit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status, missing_pairs: missingPairs })
+      });
+
+      loadAttendanceToday();
+    }
+
+
+    function getBadgeColor(val) {
+  if (val === '5') return 'bg-emerald-500 text-white';
+  if (val === '4') return 'bg-blue-500 text-white';
+  if (val === '3') return 'bg-amber-500 text-white';
+  if (val === '2') return 'bg-rose-500 text-white';
+  if (val === 'Н' || val === 'H') return 'bg-slate-950 text-white border border-slate-700';
+
+  // ВОТ ЭТИ ДВЕ СТРОЧКИ ВЕРНУТ ЦВЕТА ОПОЗДАНИЯМ И УВАЖИТЕЛЬНЫМ:
+  if (val === 'О' || val === 'O' || val === 'о') return 'bg-amber-800 text-amber-100 border border-amber-600'; // Коричневый
+  if (val === 'У' || val === 'у') return 'bg-emerald-800 text-emerald-100 border border-emerald-600'; // Зеленый
+  
+  if (val === 'Зач') return 'bg-indigo-600 text-white';
+  if (val && val.includes('/')) return 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white';
+  return 'bg-slate-800 text-slate-500';
+}
+    // --- ЛОГИКА УЧЕБНИКОВ ---
+    async function openTextbooksModal() {
+      haptic('light');
+      document.getElementById('textbooks-modal').classList.remove('hidden');
+      document.getElementById('textbooks-modal').classList.add('flex');
+      await loadTextbooksView();
+    }
+
+    function closeTextbooksModal() {
+      document.getElementById('textbooks-modal').classList.add('hidden');
+      document.getElementById('textbooks-modal').classList.remove('flex');
+    }
+
+    async function loadTextbooksView() {
+      const container = document.getElementById('textbooks-container');
+      container.innerHTML = '<div class="text-slate-500 text-xs text-center py-6">Загрузка материалов...</div>';
+
+      try {
+        const subjRes = await fetch(`/api/subjects?tg_id=${tgId}`, { headers: { 'X-TG-INIT-DATA': tg?.initData || '' } });
+        const subjects = await subjRes.json();
+        let hasAny = false;
+        let html = '';
+
+        for (const s of subjects) {
+          const matRes = await fetch(`/api/materials/${s.id}`, {
+            headers: { 'X-TG-INIT-DATA': tg?.initData || '' }
+          });
+          const items = await matRes.json();
+          
+          if (items.length > 0) {
+            hasAny = true;
+            html += `
+              <div class="glass p-3.5 rounded-2xl space-y-2 border border-slate-700/80 mb-2">
+                <h3 class="font-bold text-xs text-white flex items-center gap-1.5 border-b border-slate-800 pb-1.5">
+                  <span>📚</span><span>${s.name}</span>
+                </h3>
+                <div class="space-y-1.5">
+                  ${items.map(m => `
+                    <div class="p-2.5 rounded-xl bg-slate-800/80 border border-slate-700 flex justify-between items-center text-xs gap-2">
+                      <div class="min-w-0">
+                        <div class="text-slate-200 font-bold truncate">${m.title}</div>
+                        ${m.description ? `<div class="text-[10px] text-slate-400 mt-0.5 truncate">${m.description}</div>` : ''}
+                      </div>
+                      ${m.is_locked 
+                        ? `<span class="text-[10px] text-amber-400 font-bold px-2 py-1 rounded bg-amber-500/10 border border-amber-500/20 shrink-0">🔒 VIP</span>`
+                        : `<button onclick="requestMaterialFile(${m.id}, this)" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-lg text-[10px] active:scale-95 transition shrink-0">Скачать</button>`
+                      }
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            `;
+          }
+        }
+
+        container.innerHTML = hasAny ? html : '<div class="text-center py-8 text-slate-500 text-xs">Материалов пока нет 📁</div>';
+      } catch(e) {
+        container.innerHTML = '<div class="text-rose-400 text-xs text-center py-4">Ошибка загрузки материалов</div>';
+      }
+    }
+
+    async function requestMaterialFile(matId, btnElement) {
+      haptic('medium');
+      const originalText = btnElement.innerText;
+      btnElement.innerText = "Отправка...";
+      btnElement.disabled = true;
+
+      try {
+        const res = await fetch(`/api/materials/${matId}/send`, {
+          method: 'POST',
+          headers: { 'X-TG-INIT-DATA': tg?.initData || '' }
+        });
+        
+        if (!res.ok) {
+          const err = await res.json();
+          throw new Error(err.detail || "Ошибка сервера");
+        }
+
+        haptic('success');
+        tg.showAlert("✅ Файл успешно отправлен в боте! Проверьте чат.");
+      } catch(e) {
+        tg.showAlert("❌ Ошибка: " + e.message + "\nУбедитесь, что вы нажали /start в боте.");
+      } finally {
+        btnElement.innerText = originalText;
+        btnElement.disabled = false;
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>

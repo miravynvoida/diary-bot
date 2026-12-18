@@ -1,0 +1,14 @@
+.git
+.venv
+.venv-local
+venv
+__pycache__
+*.pyc
+.env
+*.db
+*.db-shm
+*.db-wal
+loadtest_reports
+.DS_Store
+new-site/node_modules
+new-site/dist

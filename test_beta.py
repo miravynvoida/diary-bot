@@ -66,6 +66,18 @@ async def main():
         await seed_initial_data(s)
         await load_registry(s)
         studs = (await s.execute(select(User).where(User.group_name == "Р 26-1", User.role == "student"))).scalars().all()
+        while len(studs) < 2:
+            n = len(studs) + 1
+            u = User(
+                full_name=f"Бета Студент {n}",
+                fio_norm=f"бета студент {n}",
+                group_name="Р 26-1",
+                role="student",
+                code=f"BTST0{n}",
+            )
+            s.add(u)
+            await s.flush()
+            studs.append(u)
         studs[0].tg_id = STUDENT
         studs[1].tg_id = TESTER
         await s.commit()

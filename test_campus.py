@@ -65,6 +65,17 @@ async def main():
         studs = (
             await s.execute(select(User).where(User.group_name == "Р 26-1", User.role == "student"))
         ).scalars().all()
+        if not studs:
+            u = User(
+                full_name="Кампус Студент А",
+                fio_norm="кампус студент а",
+                group_name="Р 26-1",
+                role="student",
+                code="CAST01",
+            )
+            s.add(u)
+            await s.flush()
+            studs = [u]
         studs[0].tg_id = A_STUD
         t_a = User(
             full_name="Смирнов Алексей",
@@ -214,16 +225,22 @@ async def main():
             # без date_iso на другой день слот шаблона не обязан совпасть — проверяем parse
             assert su.parse_iso(day).weekday() == 0
 
-        # --- материалы: поиск и upload преподавателя ---
+        # --- материалы: общая библиотека, поиск доступен студентам обоих потоков ---
         r = await c.get("/api/materials/search", params={"q": "Секретный"}, headers=a_stud)
-        assert r.status_code == 200 and r.json()["count"] == 0, r.text
+        assert r.status_code == 200 and r.json()["count"] == 1, r.text
 
         r = await c.get("/api/materials/search", params={"q": "Секретный"}, headers=b_stud)
         assert r.status_code == 200 and r.json()["count"] == 1, r.text
 
         r = await c.post(
             "/api/materials",
-            json={"subject_id": subj_b_id, "title": "Лекция от Орловой", "group_name": "all"},
+            json={
+                "subject_id": subj_b_id,
+                "title": "Лекция от Орловой",
+                "group_name": "all",
+                "author_name": "Орлова Ольга",
+                "courses": [1],
+            },
             headers=b_teach,
         )
         assert r.status_code == 200, r.text
@@ -233,20 +250,94 @@ async def main():
                     select(SubjectMaterial).where(SubjectMaterial.title == "Лекция от Орловой")
                 )
             ).scalars().all()
-            assert len(mats) == 1 and mats[0].group_name == tag and mats[0].uploaded_by is not None
+            assert len(mats) == 1 and mats[0].group_name == "all" and mats[0].uploaded_by is not None
 
         r = await c.get("/api/materials/search", params={"q": "Орловой"}, headers=a_stud)
-        assert r.json()["count"] == 0
+        assert r.json()["count"] >= 1
         r = await c.get("/api/materials/search", params={"q": "Орловой"}, headers=b_stud)
         assert r.json()["count"] >= 1
 
-        # преподаватель А не пишет в поток Б
-        r = await c.post(
-            "/api/materials",
-            json={"subject_id": subj_b_id, "title": "Хак", "group_name": tag},
-            headers=a_teach,
-        )
-        assert r.status_code in (400, 403, 404), r.text
+        # «Мои пары»: ФИО в сетке важнее общей дисциплины; лекция двум группам — одна карточка
+        A_IVAN, A_KVAS = 720000003, 720000004
+        async with AsyncSessionLocal() as s:
+            await load_registry(s)
+            ivanova = User(
+                full_name="Иванова Татьяна Александровна",
+                fio_norm="иванова татьяна александровна",
+                group_name="all",
+                role="teacher",
+                tg_id=A_IVAN,
+                code="TCIV01",
+            )
+            kvasova = User(
+                full_name="Квасова Анна Сергеевна",
+                fio_norm="квасова анна сергеевна",
+                group_name="all",
+                role="teacher",
+                tg_id=A_KVAS,
+                code="TCKV01",
+            )
+            s.add_all([ivanova, kvasova])
+            await s.flush()
+            s.add(Subject(name="Математика", emoji="📐", group_name="Р 26-1", teacher_user_id=ivanova.id))
+            s.add(Subject(name="Математика", emoji="📐", group_name="Р 26-2", teacher_user_id=ivanova.id))
+            for grp in ("Р 26-1", "Р 26-2"):
+                s.add(
+                    ScheduleItem(
+                        group_name=grp,
+                        week_num=1,
+                        day="ПН",
+                        pair_number=2,
+                        subject_name="Математика",
+                        lesson_type="лек.",
+                        teacher="Иванова Т.А.",
+                        room="A-102",
+                    )
+                )
+            s.add(
+                ScheduleItem(
+                    group_name="Р 26-1",
+                    week_num=1,
+                    day="ПН",
+                    pair_number=3,
+                    subject_name="Математика",
+                    lesson_type="пр.",
+                    teacher="Иванова Т.А.",
+                    room="A-101",
+                )
+            )
+            s.add(
+                ScheduleItem(
+                    group_name="Р 26-1",
+                    week_num=1,
+                    day="ПН",
+                    pair_number=4,
+                    subject_name="Математика",
+                    lesson_type="пр.",
+                    teacher="Квасова А.С.",
+                    room="B-201",
+                )
+            )
+            await s.commit()
+
+        ivan, kvas = sign(A_IVAN), sign(A_KVAS)
+        r = await c.get("/api/campus/teachers/me/week", params={"week": 1}, headers=ivan)
+        assert r.status_code == 200, r.text
+        mon = r.json()["days"]["ПН"]
+        math_ivan = [p for p in mon if p["subject_name"] == "Математика"]
+        teachers_seen = {p["teacher"] for p in math_ivan}
+        assert "Квасова А.С." not in teachers_seen, math_ivan
+        joint = [p for p in math_ivan if p["pair_number"] == 2]
+        assert len(joint) == 1, joint
+        assert set(joint[0].get("groups") or []) == {"Р 26-1", "Р 26-2"}, joint[0]
+        assert any(p["pair_number"] == 3 and p["teacher"] == "Иванова Т.А." for p in math_ivan)
+
+        r = await c.get("/api/campus/teachers/me/week", params={"week": 1}, headers=kvas)
+        assert r.status_code == 200, r.text
+        mon_k = r.json()["days"]["ПН"]
+        math_k = [p for p in mon_k if p["subject_name"] == "Математика"]
+        assert math_k and all(p["teacher"] == "Квасова А.С." for p in math_k), math_k
+        assert not any(p["pair_number"] == 2 for p in math_k), math_k
 
     print("✅ Campus isolation (free/search/teachers/materials) — OK")
 

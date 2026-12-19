@@ -9,7 +9,7 @@ import { GroupSetupModal } from './GroupSetupModal';
 const errMessage = (e: unknown) => (e instanceof ApiError ? e.message : 'Что-то пошло не так');
 
 export const StructureSec: React.FC = () => {
-  const { reloadMe, showToast, haptic } = useJournal();
+  const { showToast, haptic } = useJournal();
 
   const [streams, setStreams] = useState<api.StructureStream[]>([]);
   const [teachers, setTeachers] = useState<Awaited<ReturnType<typeof api.fetchTeachers>>>([]);
@@ -47,7 +47,7 @@ export const StructureSec: React.FC = () => {
         await api.deleteGroupApi(name);
         haptic('success');
         showToast('Группа удалена', 'success');
-        await Promise.all([load(), reloadMe()]);
+        await load();
       } catch (e) {
         haptic('error');
         showToast(errMessage(e), 'error');
@@ -62,7 +62,7 @@ export const StructureSec: React.FC = () => {
         await api.deleteStreamApi(s.id);
         haptic('success');
         showToast('Поток удалён', 'success');
-        await Promise.all([load(), reloadMe()]);
+        await load();
       } catch (e) {
         haptic('error');
         showToast(errMessage(e), 'error');
@@ -217,6 +217,21 @@ export const StructureSec: React.FC = () => {
               </div>
             ))}
           </div>
+          <button
+            type="button"
+            className="w-full py-2 rounded-xl surface-elevated text-xs text-ink-3 cursor-pointer"
+            onClick={() => {
+              void api
+                .downloadTeacherCodesXlsx(
+                  issued.created.map((c) => ({ fullName: c.fullName, code: c.code, login: c.login })),
+                  { sheetTitle: 'Новые студенты', filename: 'novye_studenty' },
+                )
+                .then((how) => showToast(how === 'sent' ? 'Файл отправлен в бот' : 'Файл скачан', 'success'))
+                .catch((e) => showToast(errMessage(e), 'error'));
+            }}
+          >
+            Скачать логины и коды
+          </button>
         </div>
       )}
 
@@ -235,7 +250,7 @@ export const StructureSec: React.FC = () => {
           haptic('success');
           showToast(modal === 'create' ? 'Группа создана' : 'Сохранено', 'success');
           if (result?.createdStudents?.created.length) setIssued(result.createdStudents);
-          void Promise.all([load(), reloadMe()]);
+          void load();
         }}
       />
     </div>

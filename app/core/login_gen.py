@@ -78,6 +78,27 @@ def _rand_suffix(n: int = 2) -> str:
     return "".join(secrets.choice(_SUFFIX_ALPHABET) for _ in range(n))
 
 
+def login_from_taken(full_name: str, taken: set[str]) -> str:
+    """Уникальный логин по уже загруженному набору. Пишет выбранный логин в taken."""
+    base = login_base_from_fio(full_name)
+    for attempt in range(80):
+        suffix_len = 2 if attempt < 40 else 3
+        cand = f"{base}{_rand_suffix(suffix_len)}"
+        if len(cand) > 40:
+            cand = cand[:40]
+        if not _LOGIN_RE.match(cand) or cand in taken or cand in _RESERVED:
+            continue
+        taken.add(cand)
+        return cand
+    for _ in range(40):
+        cand = f"u_{_rand_suffix(8)}"
+        if cand in taken:
+            continue
+        taken.add(cand)
+        return cand
+    raise RuntimeError("Не удалось сгенерировать уникальный логин")
+
+
 async def new_unique_login(
     session: AsyncSession,
     full_name: str,

@@ -63,4 +63,10 @@ def is_tester_tg(tg_id: int | None, role: str | None = None) -> bool:
 
 
 def is_tester(user) -> bool:
-    return bool(user) and is_tester_tg(getattr(user, "tg_id", None), getattr(user, "role", None))
+    """Тестировщик Mini App/API: Telegram ID как раньше, плюс админ без Telegram (вход с сайта)."""
+    if not BETA_TEST or not user:
+        return False
+    if is_tester_tg(getattr(user, "tg_id", None), getattr(user, "role", None)):
+        return True
+    role = getattr(user, "role", None) or ""
+    return role in ("admin", "uch_otdel", "director", "founder")

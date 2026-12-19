@@ -822,14 +822,14 @@ function mapStudent(s: RawStudent, group: GroupName): User {
 }
 
 export async function fetchStudents(group: GroupName): Promise<User[]> {
-  const raw = await apiFetch<{ students: RawStudent[] }>('/api/admin/students', { query: { group } });
+  const raw = await apiFetch<{ students: RawStudent[] }>('/api/admin/students', { query: { group }, timeoutMs: 60000 });
   return raw.students.map((s) => mapStudent(s, group));
 }
 
 export async function fetchTeachers(): Promise<(User & { subjects?: { id: number; name: string }[] })[]> {
   const raw = await apiFetch<{
     teachers: (RawStudent & { subjects?: { id: number; name: string }[]; ban_reason?: string; group_name?: string })[];
-  }>('/api/admin/teachers');
+  }>('/api/admin/teachers', { timeoutMs: 60000 });
   return raw.teachers.map((t) => ({
     ...mapStudent(t, t.group_name || ''),
     banReason: t.ban_reason || '',
@@ -853,7 +853,7 @@ export async function fetchAdmins(): Promise<User[]> {
 export async function fetchAllUsers(): Promise<User[]> {
   const raw = await apiFetch<{
     users: (RawStudent & { ban_reason?: string; group_name?: string })[];
-  }>('/api/admin/users');
+  }>('/api/admin/users', { timeoutMs: 60000 });
   return raw.users.map((u) => ({
     ...mapStudent(u, u.group_name || ''),
     banReason: u.ban_reason || '',
@@ -1296,15 +1296,23 @@ export async function fetchScheduleForEditor(week: number, group: GroupName): Pr
   return mapPairs(raw.days, group);
 }
 
+let scheduleMetaCache: { at: number; value: { currentWeek: number; totalWeeks: number; firstMonday: string } } | null =
+  null;
+
 export async function fetchScheduleMeta(): Promise<{ currentWeek: number; totalWeeks: number; firstMonday: string }> {
+  if (scheduleMetaCache && Date.now() - scheduleMetaCache.at < 60_000) {
+    return scheduleMetaCache.value;
+  }
   const raw = await apiFetch<{ current_week: number; total_weeks: number; first_monday?: string }>(
     '/api/schedule/weeks'
   );
-  return {
+  const value = {
     currentWeek: raw.current_week,
     totalWeeks: raw.total_weeks || 18,
     firstMonday: raw.first_monday || '2026-08-31',
   };
+  scheduleMetaCache = { at: Date.now(), value };
+  return value;
 }
 
 /** Число учебных недель семестра (только admin). */
@@ -1313,6 +1321,7 @@ export async function updateTotalWeeks(totalWeeks: number): Promise<number> {
     method: 'PUT',
     body: { total_weeks: totalWeeks },
   });
+  scheduleMetaCache = null;
   return raw.total_weeks;
 }
 
@@ -2059,7 +2068,7 @@ export async function fetchStructure(): Promise<StructureStream[]> {
       shared_subjects_count?: number;
       groups: { id: number; name: string; students: number; subjects?: number; own_subjects?: number }[];
     }[];
-  }>('/api/admin/streams');
+  }>('/api/admin/streams', { timeoutMs: SETUP_TIMEOUT_MS });
   return raw.streams.map((s) => ({
     id: s.id,
     name: s.name,
@@ -2140,6 +2149,7 @@ export interface GroupSetup {
   curatorId: number | null;
   curatorName: string;
   createdStudents?: BulkStudentsResult;
+  keptSubjects?: string[];
 }
 
 export interface StreamSetup {
@@ -2150,6 +2160,8 @@ export interface StreamSetup {
   groups: string[];
   copied?: number;
 }
+
+const SETUP_TIMEOUT_MS = 60000;
 
 function mapGroupSetup(raw: {
   id: number;
@@ -2162,6 +2174,7 @@ function mapGroupSetup(raw: {
   curator_id: number | null;
   curator_name: string;
   created_students?: { created: { full_name: string; login?: string; code: string }[]; skipped: { name: string; reason: string }[] };
+  kept_subjects?: string[];
 }): GroupSetup {
   return {
     id: raw.id,
@@ -2189,40 +2202,67 @@ function mapGroupSetup(raw: {
           skipped: raw.created_students.skipped,
         }
       : undefined,
+    keptSubjects: raw.kept_subjects || [],
   };
 }
 
+let catalogCache: { at: number; rows: CatalogDiscipline[] } | null = null;
+
+export function invalidateCatalogCache() {
+  catalogCache = null;
+}
+
 export async function fetchDisciplinesApi(): Promise<CatalogDiscipline[]> {
+  if (catalogCache && Date.now() - catalogCache.at < 45_000) return catalogCache.rows;
   const raw = await apiFetch<{
     disciplines: { id: number; name: string; emoji: string; teacher_ids: number[]; teachers: { id: number; full_name: string }[] }[];
-  }>('/api/admin/disciplines');
-  return raw.disciplines.map((d) => ({
+  }>('/api/admin/disciplines', { timeoutMs: SETUP_TIMEOUT_MS });
+  const rows = raw.disciplines.map((d) => ({
     id: d.id,
     name: d.name,
     emoji: d.emoji,
     teacherIds: d.teacher_ids || [],
     teachers: (d.teachers || []).map((t) => ({ id: t.id, fullName: t.full_name })),
   }));
+  catalogCache = { at: Date.now(), rows };
+  return rows;
 }
 
 export async function createDisciplineApi(name: string, emoji = '📚'): Promise<void> {
+  invalidateCatalogCache();
   await apiFetch('/api/admin/disciplines', { method: 'POST', body: { name, emoji } });
 }
 
 export async function updateDisciplineApi(id: number, name: string, emoji = '📚'): Promise<void> {
+  invalidateCatalogCache();
   await apiFetch(`/api/admin/disciplines/${id}`, { method: 'PUT', body: { name, emoji } });
 }
 
 export async function deleteDisciplineApi(id: number): Promise<void> {
+  invalidateCatalogCache();
   await apiFetch(`/api/admin/disciplines/${id}`, { method: 'DELETE' });
 }
 
 export async function setDisciplineTeachersApi(id: number, teacherIds: number[]): Promise<void> {
+  invalidateCatalogCache();
   await apiFetch(`/api/admin/disciplines/${id}/teachers`, { method: 'PUT', body: { teacher_ids: teacherIds } });
 }
 
+export async function parseStudentNamesFileApi(file: File): Promise<string[]> {
+  const form = new FormData();
+  form.append('file', file);
+  const raw = await apiFetch<{ names: string[] }>('/api/admin/students/parse-names', {
+    method: 'POST',
+    form,
+    timeoutMs: SETUP_TIMEOUT_MS,
+  });
+  return raw.names || [];
+}
+
 export async function fetchGroupSetupApi(group: string): Promise<GroupSetup> {
-  return mapGroupSetup(await apiFetch(`/api/admin/groups/${encodeURIComponent(group)}/setup`));
+  return mapGroupSetup(
+    await apiFetch(`/api/admin/groups/${encodeURIComponent(group)}/setup`, { timeoutMs: SETUP_TIMEOUT_MS }),
+  );
 }
 
 export async function createGroupSetupApi(payload: {
@@ -2236,6 +2276,7 @@ export async function createGroupSetupApi(payload: {
   return mapGroupSetup(
     await apiFetch('/api/admin/groups/setup', {
       method: 'POST',
+      timeoutMs: SETUP_TIMEOUT_MS,
       body: {
         name: payload.name,
         stream_id: payload.streamId,
@@ -2261,6 +2302,7 @@ export async function updateGroupSetupApi(
   return mapGroupSetup(
     await apiFetch(`/api/admin/groups/${encodeURIComponent(group)}/setup`, {
       method: 'PUT',
+      timeoutMs: SETUP_TIMEOUT_MS,
       body: {
         stream_id: payload.streamId ?? null,
         students_text: payload.studentsText,
@@ -2280,7 +2322,7 @@ export async function fetchStreamSetupApi(streamId: number): Promise<StreamSetup
     subjects: { id: number; name: string; emoji: string; teacher_user_id: number | null; teacher: string }[];
     groups: string[];
     copied?: number;
-  }>(`/api/admin/streams/${streamId}/setup`);
+  }>(`/api/admin/streams/${streamId}/setup`, { timeoutMs: SETUP_TIMEOUT_MS });
   return {
     id: raw.id,
     name: raw.name,
@@ -2307,6 +2349,7 @@ export async function updateStreamSetupApi(streamId: number, subjects: SubjectAs
     copied?: number;
   }>(`/api/admin/streams/${streamId}/setup`, {
     method: 'PUT',
+    timeoutMs: SETUP_TIMEOUT_MS,
     body: { subjects: subjects.map((s) => ({ name: s.name, teacher_user_id: s.teacherUserId })) },
   });
   return {

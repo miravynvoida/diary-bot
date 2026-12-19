@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.models import SystemSetting
 
-_TTL_SEC = 12.0
+_TTL_SEC = 30.0
 _lock = asyncio.Lock()
 _cache: dict[str, str] | None = None
 _loaded_at = 0.0

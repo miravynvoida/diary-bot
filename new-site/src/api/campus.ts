@@ -17,6 +17,7 @@ export interface CampusPair {
   room: string;
   status: string;
   replacement_note?: string | null;
+  groups?: string[];
 }
 
 export interface FreeRoomsResult {

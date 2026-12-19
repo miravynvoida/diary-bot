@@ -6,7 +6,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.groups import groups_of_stream, is_shared_tag, stream_id_of
 from app.core.roles import curator_groups_of, fetch_roles, roles_of, set_curator_groups, set_roles
-from app.core.seed_data import new_unique_code, normalize_fio
+from app.core.login_gen import login_from_taken
+from app.core.seed_data import generate_code, normalize_fio
 from app.models.models import (
     AttendanceSanctionLog,
     DisciplineCatalog,
@@ -21,6 +22,7 @@ from app.models.models import (
     SubjectRequirement,
     User,
     UserCuratorGroup,
+    UserRole,
 )
 
 
@@ -39,7 +41,7 @@ def prefer_group_subjects(subjects: list[Subject], group_name: str) -> list[Subj
     ]
 
 
-async def seed_catalog_from_subjects(db: AsyncSession) -> None:
+async def seed_catalog_from_subjects(db: AsyncSession) -> bool:
     existing = {
         (n or "").casefold()
         for n in (await db.execute(select(DisciplineCatalog.name))).scalars().all()
@@ -55,10 +57,16 @@ async def seed_catalog_from_subjects(db: AsyncSession) -> None:
         added = True
     if added:
         await db.flush()
+    return added
 
 
-async def catalog_rows(db: AsyncSession) -> list[dict]:
-    await seed_catalog_from_subjects(db)
+async def _subjects_by_name(db: AsyncSession, group_name: str) -> dict[str, Subject]:
+    rows = (await db.execute(select(Subject).where(Subject.group_name == group_name))).scalars().all()
+    return {(s.name or "").strip().casefold(): s for s in rows if (s.name or "").strip()}
+
+
+async def catalog_rows(db: AsyncSession) -> tuple[list[dict], bool]:
+    seeded = await seed_catalog_from_subjects(db)
     items = (await db.execute(select(DisciplineCatalog).order_by(DisciplineCatalog.name))).scalars().all()
     links = (await db.execute(select(DisciplineTeacher))).scalars().all()
     by_disc: dict[int, list[int]] = {}
@@ -81,16 +89,12 @@ async def catalog_rows(db: AsyncSession) -> list[dict]:
             ],
         }
         for d in items
-    ]
+    ], seeded
 
 
 async def _find_subject(db: AsyncSession, group_name: str, name: str) -> Subject | None:
     key = _norm_name(name).casefold()
-    rows = (await db.execute(select(Subject).where(Subject.group_name == group_name))).scalars().all()
-    for s in rows:
-        if (s.name or "").strip().casefold() == key:
-            return s
-    return None
+    return (await _subjects_by_name(db, group_name)).get(key)
 
 
 async def _copy_requirement(db: AsyncSession, src_id: int, dst_id: int) -> None:
@@ -138,10 +142,14 @@ async def _remap_group_subject(db: AsyncSession, group_name: str, old_id: int, n
     )
 
 
-async def clone_subject_to_group(db: AsyncSession, src: Subject, group_name: str) -> Subject:
-    found = await _find_subject(db, group_name, src.name)
+async def clone_subject_to_group(
+    db: AsyncSession,
+    src: Subject,
+    group_name: str,
+    own: dict[str, Subject] | None = None,
+) -> Subject:
+    found = (own or {}).get((src.name or "").strip().casefold()) if own is not None else await _find_subject(db, group_name, src.name)
     if found:
-        await _remap_group_subject(db, group_name, src.id, found.id)
         return found
     clone = Subject(
         name=src.name,
@@ -154,6 +162,8 @@ async def clone_subject_to_group(db: AsyncSession, src: Subject, group_name: str
     await db.flush()
     await _copy_requirement(db, src.id, clone.id)
     await _remap_group_subject(db, group_name, src.id, clone.id)
+    if own is not None:
+        own[(clone.name or "").strip().casefold()] = clone
     return clone
 
 
@@ -168,12 +178,16 @@ async def ensure_group_subject_copies(db: AsyncSession, group_name: str) -> int:
     templates = (
         await db.execute(select(Subject).where(Subject.group_name == stream.shared_tag).order_by(Subject.id))
     ).scalars().all()
+    if not templates:
+        return 0
+    own = await _subjects_by_name(db, group_name)
+    missing = [src for src in templates if (src.name or "").strip().casefold() not in own]
+    if not missing:
+        return 0
     copied = 0
-    for src in templates:
-        before = await _find_subject(db, group_name, src.name)
-        await clone_subject_to_group(db, src, group_name)
-        if before is None:
-            copied += 1
+    for src in missing:
+        await clone_subject_to_group(db, src, group_name, own)
+        copied += 1
     return copied
 
 
@@ -194,18 +208,19 @@ async def sync_stream_templates_to_groups(
     copied = 0
     prev = previous or {}
     for gname in groups_of_stream(stream.id):
+        own_map = await _subjects_by_name(db, gname)
         for src in templates:
-            own = await _find_subject(db, gname, src.name)
+            key = src.name.strip().casefold()
+            own = own_map.get(key)
             if own is None:
-                await clone_subject_to_group(db, src, gname)
+                await clone_subject_to_group(db, src, gname, own_map)
                 copied += 1
                 continue
-            old_teacher, old_tid = prev.get(src.name.strip().casefold(), (src.teacher, src.teacher_user_id))
+            old_teacher, old_tid = prev.get(key, (src.teacher, src.teacher_user_id))
             same_as_old = (own.teacher_user_id == old_tid) or (not own.teacher_user_id and not own.teacher)
             if same_as_old:
                 own.teacher = src.teacher
                 own.teacher_user_id = src.teacher_user_id
-            await _remap_group_subject(db, gname, src.id, own.id)
     return copied
 
 
@@ -216,6 +231,16 @@ async def upsert_scope_subjects(
 ) -> list[Subject]:
     """Записать набор дисциплин в scope (группа или тег потока). Лишние без занятий не трогаем здесь."""
     wanted: list[Subject] = []
+    own = await _subjects_by_name(db, scope)
+    catalog = {
+        (d.name or "").casefold(): d
+        for d in (await db.execute(select(DisciplineCatalog))).scalars().all()
+    }
+    teacher_ids = {int(raw.get("teacher_user_id")) for raw in items if raw.get("teacher_user_id")}
+    teachers: dict[int, User] = {}
+    if teacher_ids:
+        for u in (await db.execute(select(User).where(User.id.in_(teacher_ids)))).scalars().all():
+            teachers[u.id] = u
     for raw in items:
         name = _norm_name(str(raw.get("name") or ""))
         if not name:
@@ -223,20 +248,20 @@ async def upsert_scope_subjects(
         teacher_id = raw.get("teacher_user_id")
         teacher_name = ""
         if teacher_id:
-            teacher = await db.get(User, int(teacher_id))
+            teacher = teachers.get(int(teacher_id))
             if teacher:
                 teacher_name = teacher.full_name
             else:
                 teacher_id = None
-        row = await _find_subject(db, scope, name)
-        if row is None:
+        key = name.casefold()
+        cat = catalog.get(key)
+        if cat:
+            name = cat.name
+            emoji = cat.emoji or "📚"
+        else:
             emoji = "📚"
-            cat = (await db.execute(select(DisciplineCatalog))).scalars().all()
-            for d in cat:
-                if d.name.casefold() == name.casefold():
-                    emoji = d.emoji
-                    name = d.name
-                    break
+        row = own.get(key)
+        if row is None:
             row = Subject(
                 name=name[:100],
                 group_name=scope,
@@ -246,47 +271,56 @@ async def upsert_scope_subjects(
             )
             db.add(row)
             await db.flush()
+            own[key] = row
         else:
             row.teacher_user_id = int(teacher_id) if teacher_id else None
             row.teacher = teacher_name[:100]
         wanted.append(row)
-        exists = {
-            (n or "").casefold()
-            for n in (await db.execute(select(DisciplineCatalog.name))).scalars().all()
-        }
-        if name.casefold() not in exists:
-            db.add(DisciplineCatalog(name=name[:100], emoji=row.emoji or "📚"))
-            await db.flush()
+        if key not in catalog:
+            created = DisciplineCatalog(name=name[:100], emoji=row.emoji or "📚")
+            db.add(created)
+            catalog[key] = created
+    await db.flush()
     return wanted
 
 
-async def prune_group_subjects(db: AsyncSession, group_name: str, keep_names: list[str]) -> None:
+async def prune_group_subjects(db: AsyncSession, group_name: str, keep_names: list[str]) -> list[str]:
+    """Удаляет лишние дисциплины без занятий и ДЗ. Возвращает имена, которые оставили из‑за журнала/ДЗ."""
     keep = {_norm_name(n).casefold() for n in keep_names if _norm_name(n)}
     rows = (await db.execute(select(Subject).where(Subject.group_name == group_name))).scalars().all()
-    for s in rows:
-        if (s.name or "").strip().casefold() in keep:
-            continue
-        lessons = (await db.execute(select(Lesson.id).where(Lesson.subject_id == s.id).limit(1))).first()
-        hw = (await db.execute(select(Homework.id).where(Homework.subject_id == s.id).limit(1))).first()
-        if lessons or hw:
-            continue
-        reqs = (await db.execute(
-            select(SubjectRequirement).where(SubjectRequirement.subject_id == s.id)
-        )).scalars().all()
-        for req in reqs:
-            await db.delete(req)
+    drop = [s for s in rows if (s.name or "").strip().casefold() not in keep]
+    if not drop:
+        return []
+    drop_ids = [s.id for s in drop]
+    busy = set((await db.execute(select(Lesson.subject_id).where(Lesson.subject_id.in_(drop_ids)))).scalars().all())
+    busy.update((await db.execute(select(Homework.subject_id).where(Homework.subject_id.in_(drop_ids)))).scalars().all())
+    kept = [s.name for s in drop if s.id in busy]
+    removable = [s for s in drop if s.id not in busy]
+    if not removable:
+        return kept
+    rem_ids = [s.id for s in removable]
+    for req in (await db.execute(
+        select(SubjectRequirement).where(SubjectRequirement.subject_id.in_(rem_ids))
+    )).scalars().all():
+        await db.delete(req)
+    for s in removable:
         await db.delete(s)
+    return kept
+
+
+def _fresh_code(taken: set[str]) -> str:
+    for _ in range(200):
+        code = generate_code()
+        if code not in taken:
+            taken.add(code)
+            return code
+    raise RuntimeError("Не удалось сгенерировать уникальный код входа")
 
 
 async def add_students_to_group(db: AsyncSession, group_name: str, names: list[str]) -> dict:
-    from app.core.login_gen import ensure_user_login
 
-    existing = set((await db.execute(
-        select(User.fio_norm).where(User.group_name == group_name)
-    )).scalars().all())
-    taken_codes: set[str] = set()
-    taken_logins: set[str] = set()
-    created, skipped = [], []
+    wanted = []
+    skipped = []
     for raw in names:
         fio = " ".join((raw or "").split())
         if not fio:
@@ -294,17 +328,34 @@ async def add_students_to_group(db: AsyncSession, group_name: str, names: list[s
         if len(fio) > 100:
             skipped.append({"name": fio[:40] + "…", "reason": "ФИО длиннее 100 символов"})
             continue
+        wanted.append(fio)
+    if not wanted:
+        return {"created": [], "skipped": skipped}
+
+    existing = set((await db.execute(
+        select(User.fio_norm).where(User.group_name == group_name)
+    )).scalars().all())
+    taken_codes = {c for c in (await db.execute(select(User.code))).scalars().all() if c}
+    taken_logins = {x for x in (await db.execute(select(User.login))).scalars().all() if x}
+    created = []
+    for fio in wanted:
         norm = normalize_fio(fio)
         if norm in existing:
             skipped.append({"name": fio, "reason": "уже есть в группе"})
             continue
-        code = await new_unique_code(db, taken_codes)
-        u = User(full_name=fio, fio_norm=norm, group_name=group_name, code=code, role="student")
+        code = _fresh_code(taken_codes)
+        login = login_from_taken(fio, taken_logins)
+        u = User(
+            full_name=fio, fio_norm=norm, group_name=group_name,
+            code=code, role="student", login=login,
+        )
         db.add(u)
-        await db.flush()
-        login = await ensure_user_login(db, u, taken_logins)
         existing.add(norm)
-        created.append({"full_name": fio, "login": login, "code": code, "id": u.id})
+        created.append({"full_name": fio, "login": login, "code": code, "user": u})
+    if created:
+        await db.flush()
+        for row in created:
+            row["id"] = row.pop("user").id
     return {"created": created, "skipped": skipped}
 
 
@@ -312,18 +363,33 @@ async def set_group_starosta(db: AsyncSession, group_name: str, starosta_id: int
     students = (
         await db.execute(select(User).where(User.group_name == group_name))
     ).scalars().all()
-    for u in students:
+    ids = [u.id for u in students]
+    role_rows = []
+    if ids:
+        role_rows = (
+            await db.execute(select(UserRole).where(UserRole.user_id.in_(ids), UserRole.role == "starosta"))
+        ).scalars().all()
+    starosta_ids = {r.user_id for r in role_rows}
+    starosta_ids.update(u.id for u in students if (u.role or "") == "starosta")
+    if starosta_id and starosta_ids == {starosta_id}:
+        return
+    if not starosta_id and not starosta_ids:
+        return
+    by_id = {u.id: u for u in students}
+    for uid in starosta_ids:
+        if starosta_id and uid == starosta_id:
+            continue
+        u = by_id.get(uid)
+        if not u:
+            continue
         roles = await roles_of(db, u)
-        if "starosta" in roles or (u.role or "") == "starosta":
-            if starosta_id and u.id == starosta_id:
-                continue
-            roles.discard("starosta")
-            if not roles:
-                roles.add("student")
-            await set_roles(db, u, roles)
+        roles.discard("starosta")
+        if not roles:
+            roles.add("student")
+        await set_roles(db, u, roles)
     if not starosta_id:
         return
-    target = await db.get(User, starosta_id)
+    target = by_id.get(starosta_id) or await db.get(User, starosta_id)
     if not target or target.group_name != group_name:
         raise ValueError("Староста должен быть студентом этой группы")
     roles = await roles_of(db, target)
@@ -337,6 +403,10 @@ async def set_group_curator(db: AsyncSession, group_name: str, curator_id: int |
         await db.execute(select(UserCuratorGroup).where(UserCuratorGroup.group_name == group_name))
     ).scalars().all()
     prev_ids = {row.user_id for row in current}
+    if curator_id and prev_ids == {curator_id}:
+        return
+    if not curator_id and not prev_ids:
+        return
     for row in current:
         if curator_id and row.user_id == curator_id:
             continue
@@ -369,7 +439,6 @@ async def set_group_curator(db: AsyncSession, group_name: str, curator_id: int |
 
 
 async def group_setup_payload(db: AsyncSession, group: Group) -> dict:
-    await ensure_group_subject_copies(db, group.name)
     stream = await db.get(Stream, group.stream_id)
     subjects = (
         await db.execute(select(Subject).where(Subject.group_name == group.name).order_by(Subject.name))
@@ -380,11 +449,17 @@ async def group_setup_payload(db: AsyncSession, group: Group) -> dict:
         )
     ).scalars().all()
     starosta = next((s for s in students if (s.role or "") == "starosta"), None)
-    if starosta is None:
-        for s in students:
-            if "starosta" in await roles_of(db, s):
-                starosta = s
-                break
+    if starosta is None and students:
+        sid = (
+            await db.execute(
+                select(UserRole.user_id).where(
+                    UserRole.user_id.in_([s.id for s in students]),
+                    UserRole.role == "starosta",
+                )
+            )
+        ).scalars().first()
+        if sid:
+            starosta = next((s for s in students if s.id == sid), None)
     curator_row = (
         await db.execute(select(UserCuratorGroup).where(UserCuratorGroup.group_name == group.name))
     ).scalars().first()

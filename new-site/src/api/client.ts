@@ -103,7 +103,7 @@ export function hasAuthContext(): boolean {
 
 const MAX_INIT_RETRIES = 15;
 const MAX_INIT_WAIT_MS = 200;
-const FETCH_TIMEOUT_MS = 20000;
+const FETCH_TIMEOUT_MS = 45000;
 let maxInitProbeDone = false;
 
 /** Сброс зонда initData — для «Попробовать снова» на BootScreen. */
@@ -177,6 +177,7 @@ interface RequestOptions {
   query?: Query;
   body?: unknown;
   form?: FormData;
+  timeoutMs?: number;
 }
 
 export async function apiFetch<T>(path: string, opts: RequestOptions = {}): Promise<T> {
@@ -217,7 +218,7 @@ export async function apiFetch<T>(path: string, opts: RequestOptions = {}): Prom
   let res: Response;
   const startedAt = performance.now();
   const ctrl = new AbortController();
-  const timer = window.setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
+  const timer = window.setTimeout(() => ctrl.abort(), opts.timeoutMs ?? FETCH_TIMEOUT_MS);
   try {
     res = await fetch(url.toString(), { method, headers, body, signal: ctrl.signal });
   } catch (err) {
@@ -234,7 +235,7 @@ export async function apiFetch<T>(path: string, opts: RequestOptions = {}): Prom
     throw new ApiError(
       0,
       aborted
-        ? 'Сервер не ответил вовремя. Закройте дневник и откройте снова из бота.'
+        ? 'Сервер ещё отвечает. Подождите пару секунд и нажмите ещё раз.'
         : 'Нет связи с сервером. Проверьте интернет и повторите.',
       aborted ? 'TIMEOUT' : 'NETWORK',
     );

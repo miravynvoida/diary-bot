@@ -5,6 +5,7 @@ tb, tb:{subject_id}, tb:v:{id}, tb:send:{id}
 cab, cab:np:tgl|menu|{min}, cab:tm:tgl|menu|{HH:MM}|c, cab:hw:tgl|menu|{HH:MM}|c, cab:att:tgl, cab:q:tgl, cab:mode
 att:{full|late|partial|none}:{iso}; late/partial -> att:t:{pair} / att:ok:{iso}; none -> att:r:{iso}:{i|o|x}; att:reset:{iso}
 adm:* — админ-панель (см. admin/); adm:pull_mb|push_mb (+ :yes) — MIGRATEBASE⇄локально (только OWNER)
+adm:nopairs, adm:nopg:{group} — рассылка «завтра нет пар»
 beta, beta:clk:*, beta:act:*, beta:seed, beta:purge — бета-панель (только при BETA_TEST=on, handlers/beta.py)
 """
 from datetime import date
@@ -377,6 +378,9 @@ def admin_panel_kb(is_owner: bool = False) -> InlineKeyboardMarkup:
         [
             InlineKeyboardButton(text="📣 Рассылка", callback_data="adm:bc"),
             InlineKeyboardButton(text="⚠️ Метка дня", callback_data="adm:notice"),
+        ],
+        [
+            InlineKeyboardButton(text="📭 Завтра нет пар", callback_data="adm:nopairs"),
         ],
         [
             InlineKeyboardButton(text="📐 Дисциплины", callback_data="adm:disc"),

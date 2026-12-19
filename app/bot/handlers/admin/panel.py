@@ -7,9 +7,9 @@ from openpyxl.styles import Font, PatternFill, Alignment
 from aiogram import Router, types, F
 from aiogram.fsm.context import FSMContext
 from aiogram.types import BufferedInputFile
-from sqlalchemy import select
+from sqlalchemy import select, func
 
-from app.core.config import ADMIN_IDS, MSK
+from app.core.config import ADMIN_IDS, MSK, BOT_TOKEN_VALID
 from app.core.group_settings import attestation_summary
 from app.core.groups import default_group_for, all_group_names, scope_names
 from app.core.database import AsyncSessionLocal
@@ -44,12 +44,23 @@ async def cb_status(call: types.CallbackQuery):
         users_cnt = len((await session.execute(select(User))).scalars().all())
         m_mode = (await session.execute(select(SystemSetting).where(SystemSetting.key == "maintenance"))).scalar_one_or_none()
         att_label = await attestation_summary(session)
+        last_backup = (
+            await session.execute(select(SystemSetting).where(SystemSetting.key == "last_backup_at"))
+        ).scalar_one_or_none()
+        pending_grades = (
+            await session.execute(select(func.count()).select_from(Grade).where(Grade.is_notified.is_(False)))
+        ).scalar() or 0
 
+    backup_txt = last_backup.value if last_backup and last_backup.value else "ещё не было"
+    poll_txt = "ок" if BOT_TOKEN_VALID else "токен не задан"
     await call.message.answer(
         f"🟢 <b>Сервер работает в штатном режиме</b>\n\n"
         f"👥 Студентов в базе: <b>{users_cnt}</b>\n"
         f"🛠️ Техработы: <b>{'ВКЛ' if m_mode and m_mode.value == 'true' else 'ВЫКЛ'}</b>\n"
         f"⚠️ Контрольная неделя: <b>{su.esc(att_label)}</b>\n"
+        f"💾 Последний бэкап: <b>{su.esc(str(backup_txt))}</b>\n"
+        f"🔔 Оценок без уведомления: <b>{pending_grades}</b>\n"
+        f"🤖 Telegram polling: <b>{poll_txt}</b>\n"
         f"⏰ Время МСК: <code>{su.now().strftime('%d.%m %H:%M:%S')}</code>"
     )
     await call.answer()

@@ -4,13 +4,17 @@ import { ApiError, currentPlatform, getSessionToken } from '../../api/client';
 import * as authApi from '../../api/auth';
 import type { IdentitiesInfo } from '../../api/auth';
 import { useJournal } from '../../context/JournalContext';
+import type { Subject } from '../../types';
 import { ThemeToggle } from '../common/ThemeToggle';
 
 const FIELD =
   'w-full px-3 py-2.5 rounded-xl bg-inset text-xs text-ink placeholder:text-ink-6 outline-none focus:ring-1 focus:ring-ov/20 border border-ov/[0.06] font-mono';
 
 /** Личный кабинет преподавателя: логин, пароль, сессии, выход. */
-export const TeacherProfile: React.FC = () => {
+export const TeacherProfile: React.FC<{
+  subjects?: Subject[];
+  onOpenSubject?: (subjectId: number, groupName?: string) => void;
+}> = ({ subjects = [], onOpenSubject }) => {
   const { currentUser, haptic, showToast, reloadMe } = useJournal();
   const [isCodeRevealed, setIsCodeRevealed] = useState(false);
   const [loginDraft, setLoginDraft] = useState(currentUser.login || '');
@@ -140,6 +144,25 @@ export const TeacherProfile: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {subjects.length > 0 && (
+        <section className="space-y-2">
+          <div className="px-1 text-sm font-semibold text-ink">Мои дисциплины</div>
+          <div className="surface rounded-2xl divide-y divide-ov/[0.06] overflow-hidden">
+            {subjects.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                className="w-full px-3.5 py-3 text-left text-xs text-ink cursor-pointer hover:bg-ov/[0.04]"
+                onClick={() => onOpenSubject?.(s.id, s.groupName)}
+              >
+                <span className="font-medium">{s.emoji} {s.name}</span>
+                {s.groupName ? <span className="text-ink-6"> · {s.groupName}</span> : null}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       <section className="space-y-2">
         <div className="px-1 flex items-center gap-2 text-ink-5">

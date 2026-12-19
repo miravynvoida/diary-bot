@@ -64,6 +64,7 @@ scheduler = AsyncIOScheduler()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    app.state.telegram_polling = "off"
     # Fail-fast / громкие предупреждения по auth (см. audit C2)
     if ALLOW_UNSIGNED_TG_ID:
         logger.warning(
@@ -172,11 +173,21 @@ async def lifespan(app: FastAPI):
         async def safe_polling():
             try:
                 print("→ Telegram long polling: жду /start и кнопки", flush=True)
+                app.state.telegram_polling = "running"
                 await dp.start_polling(bot, drop_pending_updates=False)
             except asyncio.CancelledError:
-                pass
+                app.state.telegram_polling = "stopped"
             except Exception as e:
+                app.state.telegram_polling = f"error: {e}"
                 print(f"⚠️ Telegram bot polling error: {e}")
+                try:
+                    for admin_id in ADMIN_IDS:
+                        await bot.send_message(
+                            admin_id,
+                            f"⚠️ Telegram polling остановился: {e}",
+                        )
+                except Exception:
+                    pass
         bot_task = asyncio.create_task(safe_polling())
     elif not BOT_TOKEN:
         print("ℹ️ Telegram bot polling не запущен: BOT_TOKEN не задан (режим Web App / API)")
@@ -364,13 +375,19 @@ async def schedule_admin_page(tg_id: int | None = None):
 @app.get("/health")
 async def health_ping():
     from app.core.config import APP_VERSION, APP_BUILD, app_version_label
-    return {
+    polling = getattr(app.state, "telegram_polling", "off")
+    payload = {
         "status": "ok",
         "version": APP_VERSION,
         "build": APP_BUILD,
         "version_label": app_version_label(),
         "database": "PostgreSQL (asyncpg)" if IS_POSTGRES else "SQLite (WAL)",
+        "telegram_polling": polling,
     }
+    if isinstance(polling, str) and polling.startswith("error"):
+        payload["status"] = "degraded"
+        return JSONResponse(payload, status_code=503)
+    return payload
 
 if __name__ == "__main__":
     import uvicorn

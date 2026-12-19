@@ -728,6 +728,7 @@ export const OcrSec: React.FC = () => {
               </span>
               <p className="text-xs text-ink-5 mt-0.5">
                 Проверьте таблицу по фото: ячейки с жёлтой рамкой модель прочитала неуверенно
+                {ocrUncertain.size > 0 ? ` · неуверенных ячеек: ${ocrUncertain.size}` : ''}
               </p>
             </div>
             <button

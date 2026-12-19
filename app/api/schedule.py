@@ -171,7 +171,7 @@ async def get_schedule(
 
 _weeks_payload: dict | None = None
 _weeks_payload_at: float = 0.0
-_WEEKS_TTL_SEC = 45.0
+_WEEKS_TTL_SEC = 120.0
 
 
 def invalidate_weeks_cache() -> None:

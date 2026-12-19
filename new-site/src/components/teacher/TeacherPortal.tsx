@@ -93,6 +93,7 @@ export const TeacherPortal: React.FC = () => {
   const [scheduleScope, setScheduleScope] = useState<'mine' | 'all'>('mine');
   const [week, setWeek] = useState<number>(0);
   const [weekData, setWeekData] = useState<GroupWeekResult | null>(null);
+  const [journalSubjectId, setJournalSubjectId] = useState<number | undefined>();
 
   useEffect(() => {
     const onTour = (e: Event) => {
@@ -289,7 +290,7 @@ export const TeacherPortal: React.FC = () => {
           transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
         >
           {activeTab === 'journal' && (
-            <JournalSec hideSpeedrun initialSubjectId={mySubjects[0]?.id} />
+            <JournalSec hideSpeedrun initialSubjectId={journalSubjectId || mySubjects[0]?.id} />
           )}
 
           {activeTab === 'attendance' && (
@@ -472,10 +473,12 @@ export const TeacherPortal: React.FC = () => {
                                 : (p as { subjectName: string }).subjectName;
                             const room = p.room;
                             const teacher = p.teacher;
-                            const groupLabel =
-                              'group_name' in p
-                                ? String((p as CampusPair).group_name || '')
-                                : String((p as { groupName?: string }).groupName || '');
+                            const groupLabel = (() => {
+                              const pair = p as CampusPair;
+                              if (pair.groups && pair.groups.length) return pair.groups.join(', ');
+                              if ('group_name' in p) return String(pair.group_name || '');
+                              return String((p as { groupName?: string }).groupName || '');
+                            })();
                             const status = p.status;
                             const note =
                               'replacement_note' in p
@@ -484,7 +487,7 @@ export const TeacherPortal: React.FC = () => {
                             const id = p.id;
                             return (
                               <div
-                                key={id}
+                                key={`${id}-${pairNo}-${groupLabel}`}
                                 className={`px-4 py-3 flex items-start gap-3 ${
                                   status === 'canceled' ? 'opacity-50' : ''
                                 }`}
@@ -538,7 +541,18 @@ export const TeacherPortal: React.FC = () => {
           {activeTab === 'library' && <MaterialsSec />}
           {activeTab === 'broadcast' && <TeacherBroadcastSec />}
           {activeTab === 'mail' && features.tickets && <TicketsSec />}
-          {activeTab === 'profile' && <TeacherProfile />}
+          {activeTab === 'profile' && (
+            <TeacherProfile
+              subjects={mySubjects}
+              onOpenSubject={(id, groupName) => {
+                if (groupName && allowedGroups.includes(groupName)) {
+                  setActiveGroup(groupName);
+                }
+                setJournalSubjectId(id);
+                setActiveTab('journal');
+              }}
+            />
+          )}
         </motion.div>
       </AnimatePresence>
         </div>

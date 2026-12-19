@@ -48,8 +48,63 @@ async def cb_bc_group(call: types.CallbackQuery, state: FSMContext, user: User |
     await call.answer()
 
 
-@router.callback_query(F.data == "adm:bc:go")
-async def cb_bc_go(call: types.CallbackQuery):
+@router.callback_query(F.data == "adm:nopairs")
+async def cb_nopairs_root(call: types.CallbackQuery, user: User | None = None):
+    is_admin = (user and user.role in ("admin", "uch_otdel", "director", "founder")) or (
+        call.from_user and call.from_user.id in ADMIN_IDS
+    )
+    if not is_admin:
+        await call.answer("Нет доступа", show_alert=True)
+        return
+    await call.message.answer(
+        "📭 <b>Завтра нет пар</b> — выберите группу:",
+        reply_markup=admin_groups_kb("adm:nopg:"),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("adm:nopg:"))
+async def cb_nopairs_group(call: types.CallbackQuery, user: User | None = None):
+    from datetime import timedelta
+
+    group = call.data.removeprefix("adm:nopg:")
+    tg_id = call.from_user.id if call.from_user else 0
+    if not await can_bc(user, tg_id, group):
+        await call.answer("Нет доступа к этой группе", show_alert=True)
+        return
+    tomorrow = su.iso(su.now().date() + timedelta(days=1))
+    async with AsyncSessionLocal() as session:
+        lessons = lessons_dicts(await get_day_lessons(session, tomorrow, group))
+        if lessons:
+            await call.message.answer(
+                f"У группы <b>{su.esc(group)}</b> завтра есть пары — рассылку «нет пар» не отправляю."
+            )
+            await call.answer()
+            return
+        users = (
+            await session.execute(
+                select(User).where(
+                    User.group_name == group,
+                    User.is_blocked.is_(False),
+                    User.role.in_(("student", "starosta", "vip", "zam_starosta")),
+                )
+            )
+        ).scalars().all()
+    text = (
+        f"📭 <b>Завтра, {su.fmt_dmy(tomorrow)}</b>\n"
+        f"У группы <b>{su.esc(group)}</b> пар нет."
+    )
+    sent = 0
+    for u in users:
+        if u.is_muted:
+            continue
+        try:
+            delivered = await notify_user(u, text)
+            if delivered:
+                sent += 1
+        except Exception:
+            pass
+    await call.message.answer(f"Готово: сообщение ушло {sent} чел. из группы {su.esc(group)}.")
     await call.answer()
 
 

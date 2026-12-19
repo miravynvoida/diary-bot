@@ -224,6 +224,59 @@ def _teacher_match(haystack: str, needle: str) -> bool:
     return n in h
 
 
+def _teacher_aliases(user: User) -> list[str]:
+    aliases = [user.full_name or ""]
+    parts = (user.full_name or "").split()
+    if parts:
+        aliases.append(parts[0])
+    return [a for a in aliases if a]
+
+
+def lesson_belongs_to_teacher(lesson: ScheduleItem, aliases: list[str], subject_names: list[str]) -> bool:
+    """Пара принадлежит преподавателю.
+
+    Если в сетке указан преподаватель — смотрим только на него (две «Математики»
+    у разных педагогов не смешиваются). Если поле пустое — запасной путь по
+    назначенной дисциплине группы.
+    """
+    teacher = (lesson.teacher or "").strip()
+    if teacher:
+        return any(_teacher_match(teacher, a) for a in aliases)
+    if subject_names:
+        return any(su.same_subject(lesson.subject_name, n) for n in subject_names)
+    return False
+
+
+def merge_joint_teacher_pairs(pairs: list[dict]) -> list[dict]:
+    """Одна лекционная пара двум группам в одно время — одна карточка с обеими группами."""
+    merged: list[dict] = []
+    index: dict[tuple, dict] = {}
+    for raw in pairs:
+        key = (
+            raw.get("pair_number"),
+            raw.get("date_iso"),
+            su.norm_subject(raw.get("subject_name")),
+            " ".join((raw.get("lesson_type") or "").casefold().split()),
+            norm_room(raw.get("room")),
+            " ".join((raw.get("teacher") or "").casefold().replace("ё", "е").split()),
+            raw.get("status") or "normal",
+        )
+        hit = index.get(key)
+        group = raw.get("group_name") or ""
+        if hit is None:
+            item = dict(raw)
+            item["groups"] = [group] if group else []
+            index[key] = item
+            merged.append(item)
+            continue
+        groups = hit.setdefault("groups", [hit.get("group_name") or ""])
+        if group and group not in groups:
+            groups.append(group)
+            groups.sort()
+            hit["group_name"] = ", ".join(g for g in groups if g)
+    return merged
+
+
 async def find_by_teacher(
     db: AsyncSession,
     name_query: str,
@@ -290,9 +343,10 @@ async def teacher_week_schedule(db: AsyncSession, user: User, week: int) -> dict
     from app.core.groups import (
         group_exists,
         groups_of_stream,
+        is_global_admin,
         is_shared_tag,
         stream_id_of,
-        visible_groups,
+        all_group_names,
     )
     from app.models.models import Subject
 
@@ -311,26 +365,30 @@ async def teacher_week_schedule(db: AsyncSession, user: User, week: int) -> dict
         for grp in names:
             taught.setdefault(grp, []).append(s.name or "")
 
-    # Нет назначений — ищем по ФИО в видимых группах (как поиск преподавателя)
-    name_fallback = not taught
-    groups = list(taught) if taught else [g for g in visible_groups(user) if group_exists(g)]
-    aliases = [user.full_name or ""]
-    parts = (user.full_name or "").split()
-    if parts:
-        aliases.append(parts[0])
+    # Ищем по ФИО во всех группах потока: в сетке преподаватель — свободный текст,
+    # назначения дисциплин нужны только если поле teacher пустое.
+    if is_global_admin(user):
+        groups = [g for g in all_group_names() if group_exists(g)]
+    else:
+        sid = stream_id_of(user.group_name)
+        groups = [g for g in groups_of_stream(sid) if group_exists(g)]
+        for grp in taught:
+            if grp not in groups and group_exists(grp):
+                groups.append(grp)
+    aliases = _teacher_aliases(user)
 
     monday, sunday = su.week_bounds(week)
     days_map: dict[str, list] = {d: [] for d in ("ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ")}
     for i, code in enumerate(("ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ")):
         day_iso = su.iso(monday + timedelta(days=i))
+        day_pairs: list[dict] = []
         for group in groups:
             subj_names = taught.get(group) or []
             for ls in await su.get_day_lessons(db, day_iso, group):
-                name_hit = any(_teacher_match(ls.teacher, a) for a in aliases if a)
-                subj_hit = bool(subj_names) and any(su.same_subject(ls.subject_name, n) for n in subj_names)
-                if not (name_hit or subj_hit):
+                if not lesson_belongs_to_teacher(ls, aliases, subj_names):
                     continue
-                days_map[code].append(_pair_dict(ls, group=group, date_iso=day_iso))
+                day_pairs.append(_pair_dict(ls, group=group, date_iso=day_iso))
+        days_map[code] = merge_joint_teacher_pairs(day_pairs)
         days_map[code].sort(key=lambda p: (p.get("pair_number") or 0, p.get("group_name") or ""))
 
     current = await su.get_current_academic_week(db)

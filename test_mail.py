@@ -63,6 +63,18 @@ async def main():
         studs = (
             await s.execute(select(User).where(User.group_name == "Р 26-1", User.role == "student"))
         ).scalars().all()
+        while len(studs) < 2:
+            n = len(studs) + 1
+            u = User(
+                full_name=f"Почта Студент {n}",
+                fio_norm=f"почта студент {n}",
+                group_name="Р 26-1",
+                role="student",
+                code=f"MLST0{n}",
+            )
+            s.add(u)
+            await s.flush()
+            studs.append(u)
         studs[0].tg_id = STUD
         studs[1].tg_id, studs[1].role = STAR, "starosta"
         teach = User(

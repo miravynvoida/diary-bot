@@ -5,7 +5,7 @@
 """
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -262,6 +262,97 @@ async def bulk_create_students(
         created.append({"full_name": fio, "login": login, "code": code})
     await db.commit()
     return {"status": "ok", "group_name": group_name, "created": created, "skipped": skipped}
+
+
+@router.post("/students/parse-names")
+async def parse_student_names_file(
+    file: UploadFile = File(...),
+    user: User = Depends(require_roles(["admin"])),
+):
+    """Достаёт ФИО из .xlsx / .csv: первая колонка или столбец с заголовком ФИО."""
+    from io import BytesIO, StringIO
+    import csv
+
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Пустой файл")
+    name = (file.filename or "").lower()
+    names: list[str] = []
+    if name.endswith(".xls"):
+        try:
+            import xlrd
+        except ImportError as e:
+            raise HTTPException(status_code=500, detail="xlrd не установлен") from e
+        try:
+            book = xlrd.open_workbook(file_contents=raw)
+            sheet = book.sheet_by_index(0)
+            rows = [sheet.row_values(i) for i in range(sheet.nrows)]
+        except Exception as e:
+            raise HTTPException(status_code=400, detail="Не удалось прочитать Excel") from e
+        col = 0
+        if rows:
+            header = [str(c or "").strip().casefold() for c in rows[0]]
+            for i, h in enumerate(header):
+                if h in ("фио", "fio", "name", "студент", "full_name"):
+                    col = i
+                    rows = rows[1:]
+                    break
+        for row in rows:
+            if row and col < len(row) and row[col]:
+                names.append(str(row[col]).strip())
+    elif name.endswith(".csv") or name.endswith(".txt"):
+        text = raw.decode("utf-8-sig", errors="replace")
+        sample = text[:400]
+        dialect = csv.excel
+        try:
+            dialect = csv.Sniffer().sniff(sample, delimiters=";,\t")
+        except csv.Error:
+            pass
+        rows = list(csv.reader(StringIO(text), dialect))
+        col = 0
+        if rows:
+            header = [str(c or "").strip().casefold() for c in rows[0]]
+            for i, h in enumerate(header):
+                if h in ("фио", "fio", "name", "студент", "full_name"):
+                    col = i
+                    rows = rows[1:]
+                    break
+        for row in rows:
+            if col < len(row):
+                names.append(str(row[col] or "").strip())
+    else:
+        try:
+            from openpyxl import load_workbook
+        except ImportError as e:
+            raise HTTPException(status_code=500, detail="openpyxl не установлен") from e
+        try:
+            wb = load_workbook(BytesIO(raw), read_only=True, data_only=True)
+        except Exception as e:
+            raise HTTPException(status_code=400, detail="Не удалось прочитать Excel") from e
+        ws = wb.active
+        rows = list(ws.iter_rows(values_only=True))
+        col = 0
+        if rows:
+            header = [str(c or "").strip().casefold() for c in rows[0]]
+            for i, h in enumerate(header):
+                if h in ("фио", "fio", "name", "студент", "full_name"):
+                    col = i
+                    rows = rows[1:]
+                    break
+        for row in rows:
+            if row and col < len(row) and row[col]:
+                names.append(str(row[col]).strip())
+    clean = []
+    seen = set()
+    for n in names:
+        fio = " ".join(n.split())
+        if not fio or fio.casefold() in seen:
+            continue
+        seen.add(fio.casefold())
+        clean.append(fio)
+        if len(clean) >= 200:
+            break
+    return {"names": clean, "count": len(clean)}
 
 
 # --- Дисциплины новой группы/потока -------------------------------------------
@@ -627,8 +718,9 @@ async def list_disciplines(
 ):
     from app.services.structure import catalog_rows
 
-    rows = await catalog_rows(db)
-    await db.commit()
+    rows, seeded = await catalog_rows(db)
+    if seeded:
+        await db.commit()
     return {"disciplines": rows}
 
 
@@ -772,8 +864,13 @@ async def get_group_setup(
     group = (await db.execute(select(Group).where(Group.name == group_name))).scalar_one_or_none()
     if not group:
         raise HTTPException(status_code=404, detail="Группа не найдена")
+    copied = 0
+    from app.services.structure import ensure_group_subject_copies
+
+    copied = await ensure_group_subject_copies(db, group.name)
     data = await group_setup_payload(db, group)
-    await db.commit()
+    if copied:
+        await db.commit()
     return data
 
 
@@ -809,10 +906,11 @@ async def create_group_setup(
     await db.flush()
     await load_registry(db)
     await ensure_group_subject_copies(db, name)
+    kept_subjects: list[str] = []
     if payload.subjects:
         dumped = [s.model_dump() for s in payload.subjects]
         await upsert_scope_subjects(db, name, dumped)
-        await prune_group_subjects(db, name, [s.name for s in payload.subjects])
+        kept_subjects = await prune_group_subjects(db, name, [s.name for s in payload.subjects])
     students = await add_students_to_group(db, name, _student_names(payload.students_text))
     try:
         await set_group_curator(db, name, payload.curator_id)
@@ -828,6 +926,7 @@ async def create_group_setup(
     await db.commit()
     data = await group_setup_payload(db, group)
     data["created_students"] = students
+    data["kept_subjects"] = kept_subjects
     return data
 
 
@@ -859,10 +958,11 @@ async def update_group_setup(
         await db.flush()
         await load_registry(db)
     await ensure_group_subject_copies(db, group.name)
+    kept_subjects: list[str] = []
     if payload.subjects:
         dumped = [s.model_dump() for s in payload.subjects]
         await upsert_scope_subjects(db, group.name, dumped)
-        await prune_group_subjects(db, group.name, [s.name for s in payload.subjects])
+        kept_subjects = await prune_group_subjects(db, group.name, [s.name for s in payload.subjects])
     students = await add_students_to_group(db, group.name, _student_names(payload.students_text))
     try:
         await set_group_curator(db, group.name, payload.curator_id)
@@ -870,7 +970,7 @@ async def update_group_setup(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     await db.commit()
-    await load_registry(db)
     data = await group_setup_payload(db, group)
     data["created_students"] = students
+    data["kept_subjects"] = kept_subjects
     return data

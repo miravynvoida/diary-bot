@@ -807,15 +807,30 @@ export const UsersSec: React.FC<UsersSecProps> = ({ initialTab = 'students' }) =
       }
       showToast('Сохранено', 'success');
       setSelected(null);
-      await refreshAll();
       const [tList, aList] = await Promise.all([
         fetchTeachers().catch(() => null),
         isSuperAdmin ? fetchAdmins().catch(() => null) : Promise.resolve(null),
       ]);
       if (tList) setTeachersAll(tList);
       if (aList) setAdminsAll(aList);
-      await reloadEveryone();
-      await reloadMe();
+      if (tab === 'all' && (isSuperAdmin || isOwner)) {
+        await reloadEveryone();
+      } else {
+        const grp =
+          (editGroup || selected.groupName || activeGroup || allowedGroups[0]) as GroupName;
+        if (grp) {
+          try {
+            const list = await fetchStudents(grp);
+            setStudentsAll((prev) => {
+              const byId = new Map(prev.map((u) => [u.id, u]));
+              for (const u of list) byId.set(u.id, u);
+              return [...byId.values()].sort((a, b) => a.fullName.localeCompare(b.fullName, 'ru'));
+            });
+          } catch {
+            // список обновится при следующем заходе на вкладку
+          }
+        }
+      }
     } catch (e) {
       showToast(e instanceof Error ? e.message : 'Не удалось сохранить', 'error');
     } finally {

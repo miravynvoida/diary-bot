@@ -24,6 +24,25 @@ from app.services.schedule_utils import get_current_academic_week, lessons_dicts
 # Telegram Bot API: документ обычно до ~50 МБ
 _TG_DOC_MAX = 48 * 1024 * 1024
 
+
+async def _remember_backup_ok() -> None:
+    from app.core.settings_cache import invalidate_settings_cache
+
+    stamp = su.now().strftime("%d.%m.%Y %H:%M")
+    try:
+        async with AsyncSessionLocal() as session:
+            row = (
+                await session.execute(select(SystemSetting).where(SystemSetting.key == "last_backup_at"))
+            ).scalar_one_or_none()
+            if row:
+                row.value = stamp
+            else:
+                session.add(SystemSetting(key="last_backup_at", value=stamp))
+            await session.commit()
+        invalidate_settings_cache()
+    except Exception as e:
+        print(f"⚠️ Не удалось записать время бэкапа: {e}")
+
 async def is_maintenance_active() -> bool:
     async with AsyncSessionLocal() as session:
         s = (await session.execute(select(SystemSetting).where(SystemSetting.key == "maintenance"))).scalar_one_or_none()
@@ -176,6 +195,7 @@ async def send_db_backup(chat_id: int, data: bytes | None = None) -> bool:
                  f"(пока не BACKUP_SKIP_MIGRATEBASE).",
         )
         return False
+    await _remember_backup_ok()
     await bot.send_document(
         chat_id=chat_id,
         document=BufferedInputFile(payload, filename=f"diary_backup_{now_str}.{ext}"),

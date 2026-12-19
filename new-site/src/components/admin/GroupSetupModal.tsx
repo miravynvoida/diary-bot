@@ -46,6 +46,7 @@ export const GroupSetupModal: React.FC<Props> = ({
   const [starostaName, setStarostaName] = useState('');
   const [existingStudents, setExistingStudents] = useState<{ id: number; fullName: string }[]>([]);
   const [busy, setBusy] = useState(false);
+  const [busySec, setBusySec] = useState(0);
   const [error, setError] = useState('');
   const [discQuery, setDiscQuery] = useState('');
 
@@ -153,6 +154,39 @@ export const GroupSetupModal: React.FC<Props> = ({
     }
   };
 
+  useEffect(() => {
+    if (!busy) {
+      setBusySec(0);
+      return;
+    }
+    const t = window.setInterval(() => setBusySec((n) => n + 1), 1000);
+    return () => window.clearInterval(t);
+  }, [busy]);
+
+  const importNamesFile = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const names = await api.parseStudentNamesFileApi(file);
+      if (!names.length) {
+        setError('В файле не нашлось ФИО');
+        return;
+      }
+      setStudentsText((prev) => {
+        const have = new Set(
+          prev
+            .split('\n')
+            .map((n) => n.trim())
+            .filter(Boolean)
+            .map((n) => n.toLowerCase()),
+        );
+        const extra = names.filter((n) => !have.has(n.toLowerCase()));
+        return [prev.trim(), ...extra].filter(Boolean).join('\n');
+      });
+    } catch (e) {
+      setError(errMessage(e));
+    }
+  };
+
   const save = async () => {
     setBusy(true);
     setError('');
@@ -178,6 +212,11 @@ export const GroupSetupModal: React.FC<Props> = ({
           starostaName: starostaName || null,
         });
         onSaved(result);
+        if (result.keptSubjects?.length) {
+          setError(`Не сняты дисциплины с журналом или ДЗ: ${result.keptSubjects.join(', ')}`);
+          setBusy(false);
+          return;
+        }
         onClose();
         return;
       }
@@ -190,6 +229,10 @@ export const GroupSetupModal: React.FC<Props> = ({
           starostaId: starostaId ? Number(starostaId) : null,
         });
         onSaved(result);
+        if (result.keptSubjects?.length) {
+          setError(`Не сняты дисциплины с журналом или ДЗ: ${result.keptSubjects.join(', ')}`);
+          return;
+        }
         onClose();
       }
     } catch (e) {
@@ -240,6 +283,19 @@ export const GroupSetupModal: React.FC<Props> = ({
           {existingStudents.length > 0 && (
             <p className="text-[10px] text-ink-6">Уже в группе: {existingStudents.length} чел. Новые ФИО добавятся к списку.</p>
           )}
+          <label className="inline-flex items-center gap-2 text-[11px] text-ink-4 cursor-pointer">
+            <input
+              type="file"
+              accept=".xlsx,.xls,.csv,.txt"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                void importNamesFile(f);
+              }}
+            />
+            Загрузить ФИО из Excel / CSV
+          </label>
         </label>
       )}
 
@@ -380,7 +436,7 @@ export const GroupSetupModal: React.FC<Props> = ({
         onClick={() => void save()}
         className="w-full py-2.5 bg-inverse hover:bg-inverse-hover disabled:opacity-40 text-on-inverse font-semibold rounded-xl text-xs cursor-pointer"
       >
-        {busy ? 'Сохраняю…' : mode === 'create' ? 'Создать группу' : 'Сохранить'}
+        {busy ? `Сохраняю…${busySec ? ` ${busySec} с` : ''}` : mode === 'create' ? 'Создать группу' : 'Сохранить'}
       </button>
     </Modal>
   );

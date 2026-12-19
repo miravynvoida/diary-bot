@@ -76,8 +76,9 @@ def _parse(value: str | None) -> bool | None:
 
 
 async def _get(db: AsyncSession, key: str) -> str | None:
-    row = (await db.execute(select(SystemSetting).where(SystemSetting.key == key))).scalar_one_or_none()
-    return row.value if row else None
+    from app.core.settings_cache import setting_value
+
+    return await setting_value(db, key)
 
 
 async def feature_enabled(db: AsyncSession, name: str, group_or_tag: str | None) -> bool:
@@ -115,11 +116,15 @@ async def set_feature(db: AsyncSession, name: str, scope: str, value: bool | Non
     if value is None:
         if row:
             await db.delete(row)
+        from app.core.settings_cache import invalidate_settings_cache
+        invalidate_settings_cache()
         return
     if row:
         row.value = "1" if value else "0"
     else:
         db.add(SystemSetting(key=key, value="1" if value else "0"))
+    from app.core.settings_cache import invalidate_settings_cache
+    invalidate_settings_cache()
 
 
 async def vip_access(db: AsyncSession, user) -> bool:

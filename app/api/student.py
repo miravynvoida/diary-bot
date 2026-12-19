@@ -33,9 +33,10 @@ def lesson_date_sort_key(lesson: Lesson):
     return (academic_month, day, lesson.id)
 
 async def get_sys_setting(session: AsyncSession, key: str, default: str = "false") -> str:
-    res = await session.execute(select(SystemSetting).where(SystemSetting.key == key))
-    s = res.scalar_one_or_none()
-    return s.value if s else default
+    from app.core.settings_cache import setting_value
+
+    raw = await setting_value(session, key)
+    return raw if raw is not None else default
 
 
 def _beta_payload(request: Request, effective: User) -> dict:
@@ -62,11 +63,14 @@ async def get_me(
     # /api/me доступен и во время техработ — фронт берёт из него флаги и рисует экран техработ
     from app.core.maintenance import maint_until_passed
 
-    m_active = await get_sys_setting(db, "maintenance") == "true"
-    m_mode = await get_sys_setting(db, "maint_mode", "planned")
-    m_until = await get_sys_setting(db, "maint_until", "")
-    m_message = await get_sys_setting(db, "maint_message", "")
-    m_targets_raw = (await db.execute(select(SystemSetting).where(SystemSetting.key == "maint_targets"))).scalar_one_or_none()
+    from app.core.settings_cache import settings_map
+
+    kv = await settings_map(db)
+    m_active = (kv.get("maintenance") or "false") == "true"
+    m_mode = kv.get("maint_mode") or "planned"
+    m_until = kv.get("maint_until") or ""
+    m_message = kv.get("maint_message") or ""
+    m_targets_raw_value = kv.get("maint_targets")
     if m_active and maint_until_passed(m_until):
         m_active = False
     # Аттестация и видимость разделов — единые на все группы; settings_group нужен для features
@@ -81,7 +85,7 @@ async def get_me(
     from app.core.groups import is_global_admin
     from app.core.roles import curator_groups_of, roles_of
 
-    user_roles = await roles_of(db, user)
+    user_roles = getattr(user, "_roles_cache", None) or await roles_of(db, user)
     is_admin = is_global_admin(user)
     allowed_groups = visible_groups(user)
     allowed_streams = [
@@ -120,7 +124,7 @@ async def get_me(
         "full_name": user.full_name,
         "role": user.role,
         "roles": sorted(user_roles),
-        "curator_groups": await curator_groups_of(db, user.id),
+        "curator_groups": getattr(user, "_curator_groups", None) or await curator_groups_of(db, user.id),
         "group_name": user.group_name,
         "allowed_groups": allowed_groups,
         "streams": allowed_streams,
@@ -136,6 +140,7 @@ async def get_me(
         "tg_id": user.tg_id,
         "code": user.code,
         "login": getattr(user, "login", None) or "",
+        "has_password": bool(getattr(user, "password_hash", None)),
         # Пароль нужен только веб-сессии «за себя»; бета / Telegram / MAX / «войти как» — нет
         "needs_password": (
             getattr(request.state, "platform", None) == "web"
@@ -163,7 +168,7 @@ async def get_me(
             "mode": m_mode,
             "until": m_until,
             "message": m_message,
-            "targets": parse_maint_targets(m_targets_raw.value if m_targets_raw else None),
+            "targets": parse_maint_targets(m_targets_raw_value),
         },
         "attestation_mode": att_mode,
         "visibility": {

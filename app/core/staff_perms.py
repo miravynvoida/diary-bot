@@ -94,10 +94,12 @@ def _parse(raw: str | None, role: str) -> dict[str, bool]:
 
 
 async def load_perms(db: AsyncSession) -> dict[str, dict[str, bool]]:
+    from app.core.settings_cache import setting_value
+
     out: dict[str, dict[str, bool]] = {}
     for role in ("admin", "starosta"):
-        row = (await db.execute(select(SystemSetting).where(SystemSetting.key == f"perms_{role}"))).scalar_one_or_none()
-        out[role] = _parse(row.value if row else None, role)
+        raw = await setting_value(db, f"perms_{role}")
+        out[role] = _parse(raw, role)
     return out
 
 
@@ -120,6 +122,8 @@ async def save_perms(db: AsyncSession, role: str, perms: dict[str, bool]) -> dic
         row.value = value
     else:
         db.add(SystemSetting(key=key, value=value))
+    from app.core.settings_cache import invalidate_settings_cache
+    invalidate_settings_cache()
     return clean
 
 

@@ -120,10 +120,11 @@ def study_week(n: datetime | None = None) -> int:
 
 async def get_current_academic_week(session: AsyncSession) -> int:
     """Ручная неделя из SystemSetting имеет приоритет, иначе расчёт по МСК."""
-    res = await session.execute(select(SystemSetting).where(SystemSetting.key == "manual_week"))
-    s = res.scalar_one_or_none()
-    if s and s.value and s.value.isdigit():
-        return int(s.value)
+    from app.core.settings_cache import setting_value
+
+    raw = await setting_value(session, "manual_week")
+    if raw and str(raw).strip().isdigit():
+        return int(str(raw).strip())
     return study_week()
 
 
@@ -139,15 +140,18 @@ def clamp_total_weeks(n: int) -> int:
 
 async def get_total_weeks(session: AsyncSession) -> int:
     """Сколько учебных недель показывать в редакторе расписания (по умолчанию 18)."""
-    res = await session.execute(select(SystemSetting).where(SystemSetting.key == "total_weeks"))
-    s = res.scalar_one_or_none()
-    if s and s.value and str(s.value).strip().isdigit():
-        return clamp_total_weeks(int(str(s.value).strip()))
+    from app.core.settings_cache import setting_value
+
+    raw = await setting_value(session, "total_weeks")
+    if raw and str(raw).strip().isdigit():
+        return clamp_total_weeks(int(str(raw).strip()))
     return DEFAULT_TOTAL_WEEKS
 
 
 async def set_total_weeks(session: AsyncSession, n: int) -> int:
     """Сохранить число недель семестра. Возвращает нормализованное значение."""
+    from app.core.settings_cache import invalidate_settings_cache
+
     value = clamp_total_weeks(n)
     res = await session.execute(select(SystemSetting).where(SystemSetting.key == "total_weeks"))
     row = res.scalar_one_or_none()
@@ -156,6 +160,7 @@ async def set_total_weeks(session: AsyncSession, n: int) -> int:
     else:
         session.add(SystemSetting(key="total_weeks", value=str(value)))
     await session.commit()
+    invalidate_settings_cache()
     return value
 
 

@@ -21,6 +21,8 @@ if IS_POSTGRES:
         _host = ""
     if _host in ("127.0.0.1", "localhost"):
         engine_kwargs["connect_args"] = {"ssl": False}
+        # Локальный Postgres в том же контейнере: pre-ping = лишний RTT на каждый checkout
+        engine_kwargs["pool_pre_ping"] = False
 else:
     # TG + MAX + API бьют в один файл; без timeout SQLite сразу даёт "database is locked"
     engine_kwargs["connect_args"] = {"timeout": 30}

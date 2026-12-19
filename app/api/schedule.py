@@ -169,14 +169,35 @@ async def get_schedule(
         "days": days_map
     }
 
+_weeks_payload: dict | None = None
+_weeks_payload_at: float = 0.0
+_WEEKS_TTL_SEC = 45.0
+
+
+def invalidate_weeks_cache() -> None:
+    global _weeks_payload, _weeks_payload_at
+    _weeks_payload = None
+    _weeks_payload_at = 0.0
+
+
 @router.get("/weeks")
 async def get_schedule_weeks(
     db: AsyncSession = Depends(get_db)
 ):
+    """Список недель семестра. Меняется редко — отдаём из памяти, без пересчёта на каждый заход."""
+    import time
+
+    global _weeks_payload, _weeks_payload_at
+    now_m = time.monotonic()
+    if _weeks_payload is not None and (now_m - _weeks_payload_at) < _WEEKS_TTL_SEC:
+        # current_week может смениться в полночь — пересчитываем дёшево из уже прогретого кэша настроек
+        cur = await get_current_academic_week(db)
+        if cur == _weeks_payload.get("current_week"):
+            return _weeks_payload
     cur_week = await get_current_academic_week(db)
     total = await _su_total_weeks(db)
     first_monday = week1_bounds()[0]  # тот же якорь FIRST_WEEK_START, что и в schedule_utils
-    return {
+    payload = {
         "current_week": cur_week,
         "total_weeks": total,
         "weeks": list(range(1, total + 1)),
@@ -184,6 +205,9 @@ async def get_schedule_weeks(
         "min_weeks": MIN_TOTAL_WEEKS,
         "max_weeks": MAX_TOTAL_WEEKS,
     }
+    _weeks_payload = payload
+    _weeks_payload_at = time.monotonic()
+    return payload
 
 
 class TotalWeeksPayload(BaseModel):
@@ -198,6 +222,7 @@ async def put_total_weeks(
 ):
     """Число учебных недель семестра (для редактора расписания и выбора недель)."""
     total = await _su_set_total_weeks(db, payload.total_weeks)
+    invalidate_weeks_cache()
     return {
         "total_weeks": total,
         "weeks": list(range(1, total + 1)),

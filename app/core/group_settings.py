@@ -21,16 +21,20 @@ def group_key(key: str, group: str) -> str:
 
 
 async def _get(db: AsyncSession, key: str) -> str | None:
-    row = (await db.execute(select(SystemSetting).where(SystemSetting.key == key))).scalar_one_or_none()
-    return row.value if row else None
+    from app.core.settings_cache import setting_value
+
+    return await setting_value(db, key)
 
 
 async def _set(db: AsyncSession, key: str, value: str) -> None:
+    from app.core.settings_cache import invalidate_settings_cache
+
     row = (await db.execute(select(SystemSetting).where(SystemSetting.key == key))).scalar_one_or_none()
     if row:
         row.value = value
     else:
         db.add(SystemSetting(key=key, value=value))
+    invalidate_settings_cache()
 
 
 async def get_group_setting(db: AsyncSession, key: str, group: str | None = None, default: str = "false") -> str:

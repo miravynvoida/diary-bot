@@ -205,13 +205,36 @@ async def teacher_groups_of(db: AsyncSession, user_id: int) -> list[str]:
     return out
 
 
+# Короткий кэш контекста доступа: на открытии Mini App ~18 запросов, иначе каждый бьёт в БД трижды.
+_ACCESS_TTL_SEC = 8.0
+_access_cache: dict[int, tuple[float, set[str], list[str], list[str]]] = {}
+
+
+def invalidate_access_cache(user_id: int | None = None) -> None:
+    if user_id is None:
+        _access_cache.clear()
+    else:
+        _access_cache.pop(int(user_id), None)
+
+
 async def attach_access_context(db: AsyncSession, user: User | None) -> User | None:
     """Вешает на User кэш ролей/групп куратора и преподавателя для sync visible_groups / can_access_scope."""
+    import time
+
     if user is None:
         return None
-    roles = await roles_of(db, user)
-    curated = await curator_groups_of(db, user.id)
-    taught = await teacher_groups_of(db, user.id)
+    now = time.monotonic()
+    hit = _access_cache.get(user.id)
+    if hit and (now - hit[0]) < _ACCESS_TTL_SEC:
+        roles, curated, taught = hit[1], hit[2], hit[3]
+    else:
+        roles = await roles_of(db, user)
+        role = user.role or ""
+        need_curator = ROLE_CURATOR in roles or role == ROLE_CURATOR
+        need_teacher = ROLE_TEACHER in roles or role in (ROLE_TEACHER, ROLE_CURATOR)
+        curated = await curator_groups_of(db, user.id) if need_curator else []
+        taught = await teacher_groups_of(db, user.id) if need_teacher else []
+        _access_cache[user.id] = (now, set(roles), list(curated), list(taught))
     try:
         user._roles_cache = roles  # type: ignore[attr-defined]
         user._curator_groups = curated  # type: ignore[attr-defined]
@@ -248,6 +271,8 @@ async def set_roles(db: AsyncSession, user: User, roles: set[str], *, sync_prima
         ranks = await rank_map(db)
         primary = compute_primary(clean, ranks) or ROLE_STUDENT
         user.role = primary
+    invalidate_access_cache(user.id)
+    invalidate_access_cache(user_id)
     return clean
 
 
@@ -289,6 +314,7 @@ async def set_curator_groups(db: AsyncSession, user_id: int, groups: list[str]) 
         seen.add(name)
         db.add(UserCuratorGroup(user_id=user_id, group_name=name))
         clean.append(name)
+    invalidate_access_cache(user_id)
     return clean
 
 

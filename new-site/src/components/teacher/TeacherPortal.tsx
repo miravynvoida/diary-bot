@@ -11,6 +11,7 @@ import { TeacherTopicsSec } from './TeacherTopicsSec';
 import { TicketsSec } from '../admin/TicketsSec';
 import { RequirementsSec } from '../admin/RequirementsSec';
 import { TeacherBroadcastSec } from './TeacherBroadcastSec';
+import { TeacherProfile } from './TeacherProfile';
 import { SiteSelect } from '../common/SiteSelect';
 import {
   BookOpenCheck,
@@ -23,6 +24,7 @@ import {
   ListTree,
   BadgeCheck,
   Megaphone,
+  UserRound,
 } from 'lucide-react';
 import {
   calculateAttendancePct,
@@ -43,7 +45,8 @@ type TeacherTab =
   | 'library'
   | 'mail'
   | 'broadcast'
-  | 'automate';
+  | 'automate'
+  | 'profile';
 
 const TEACHER_TABS: TeacherTab[] = [
   'journal',
@@ -55,6 +58,7 @@ const TEACHER_TABS: TeacherTab[] = [
   'mail',
   'broadcast',
   'automate',
+  'profile',
 ];
 
 const DAYS_LIST: { code: 'ПН' | 'ВТ' | 'СР' | 'ЧТ' | 'ПТ' | 'СБ'; name: string }[] = [
@@ -126,10 +130,14 @@ export const TeacherPortal: React.FC = () => {
   }, [scheduleMeta, week]);
 
   useEffect(() => {
-    if (activeTab !== 'schedule' || !week || !activeGroup) return;
+    if (activeTab !== 'schedule' || !week) return;
+    if (scheduleScope === 'all' && !activeGroup) return;
     let cancelled = false;
-    void campusApi
-      .groupWeek(activeGroup, week)
+    const req =
+      scheduleScope === 'mine'
+        ? campusApi.myWeek(week)
+        : campusApi.groupWeek(activeGroup, week);
+    void req
       .then((r) => {
         if (!cancelled) setWeekData(r);
       })
@@ -142,9 +150,8 @@ export const TeacherPortal: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [activeTab, week, activeGroup, showToast]);
+  }, [activeTab, week, activeGroup, scheduleScope, showToast]);
 
-  const teacherSurname = currentUser.fullName.split(' ')[0] || 'Иванова';
   const cleanInitials = currentUser.fullName
     .split(/\s+/)
     .slice(0, 2)
@@ -171,23 +178,15 @@ export const TeacherPortal: React.FC = () => {
     { id: 'library', label: 'Библ.', icon: Library }, // электронная библиотека
     { id: 'broadcast', label: 'Рассылка', icon: Megaphone },
     ...(features.tickets ? [{ id: 'mail' as const, label: 'Почта', icon: Mail }] : []),
+    { id: 'profile', label: 'Кабинет', icon: UserRound },
   ];
 
   const pairsForDay = (code: string): CampusPair[] | typeof schedulePairs => {
     if (weekData) {
-      return (weekData.days[code] || []).filter((p) =>
-        scheduleScope === 'mine'
-          ? (p.teacher || '').toLowerCase().includes(teacherSurname.toLowerCase())
-          : true
-      );
+      return weekData.days[code] || [];
     }
     return schedulePairs
       .filter((p) => p.day === code && p.subjectName)
-      .filter((p) =>
-        scheduleScope === 'mine'
-          ? p.teacher.toLowerCase().includes(teacherSurname.toLowerCase())
-          : true
-      )
       .sort((a, b) => a.pairNumber - b.pairNumber);
   };
 
@@ -266,7 +265,7 @@ export const TeacherPortal: React.FC = () => {
       </header>
 
       {/* Квадратные вкладки до широкого десктопа; сайдбар только на xl+ */}
-      <nav className="xl:hidden grid grid-cols-4 sm:grid-cols-7 gap-1.5 p-1.5 surface rounded-2xl">
+      <nav className="xl:hidden grid grid-cols-4 sm:grid-cols-5 gap-1.5 p-1.5 surface rounded-2xl">
         {tabs.map((tab) => tabButton(tab, 'teacherPortalTabMobile'))}
       </nav>
 
@@ -429,7 +428,11 @@ export const TeacherPortal: React.FC = () => {
               </div>
 
               <div className="text-[11px] text-ink-6 px-1">
-                {activeGroup}
+                {scheduleScope === 'mine'
+                  ? weekData?.groups?.length
+                    ? `Все группы · ${weekData.groups.join(', ')}`
+                    : 'Все ваши группы'
+                  : activeGroup}
                 {weekData ? ` · ${weekData.monday} — ${weekData.sunday}` : ''}
               </div>
 
@@ -469,6 +472,10 @@ export const TeacherPortal: React.FC = () => {
                                 : (p as { subjectName: string }).subjectName;
                             const room = p.room;
                             const teacher = p.teacher;
+                            const groupLabel =
+                              'group_name' in p
+                                ? String((p as CampusPair).group_name || '')
+                                : String((p as { groupName?: string }).groupName || '');
                             const status = p.status;
                             const note =
                               'replacement_note' in p
@@ -490,6 +497,7 @@ export const TeacherPortal: React.FC = () => {
                                 <div className="min-w-0 flex-1">
                                   <div className="text-[11px] text-ink-5">
                                     {pairNo} пара · {lessonType} · {room ? `ауд. ${room}` : ''}
+                                    {scheduleScope === 'mine' && groupLabel ? ` · ${groupLabel}` : ''}
                                   </div>
                                   <div
                                     className={`font-semibold text-xs text-ink mt-0.5 ${
@@ -530,6 +538,7 @@ export const TeacherPortal: React.FC = () => {
           {activeTab === 'library' && <MaterialsSec />}
           {activeTab === 'broadcast' && <TeacherBroadcastSec />}
           {activeTab === 'mail' && features.tickets && <TicketsSec />}
+          {activeTab === 'profile' && <TeacherProfile />}
         </motion.div>
       </AnimatePresence>
         </div>

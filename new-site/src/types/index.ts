@@ -38,6 +38,7 @@ export interface User {
   login?: string;
   /** Пароль ещё не задан — после первого входа по коду нужно составить свой */
   needsPassword?: boolean;
+  hasPassword?: boolean;
   visitsCount: number;
   isBlocked: boolean;
   banReason?: string;

@@ -82,6 +82,25 @@ async def search_teachers(
     return {"query": q, "count": len(items), "items": items}
 
 
+@router.get("/teachers/me/week")
+async def my_teacher_week(
+    week: int | None = Query(default=None, ge=1, le=52),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Расписание текущего преподавателя по всем его группам."""
+    from app.core.groups import is_global_admin
+    from app.core.roles import has_any_role
+
+    allowed = is_global_admin(user) or await has_any_role(
+        db, user, ["teacher", "curator", "uch_otdel", "director", "founder", "admin"]
+    )
+    if not allowed:
+        raise HTTPException(status_code=403, detail="Раздел только для преподавателей")
+    wn = week if week is not None else await su.get_current_academic_week(db)
+    return await campus.teacher_week_schedule(db, user, wn)
+
+
 @router.get("/groups/{group_name}/week")
 async def group_week(
     group_name: str,

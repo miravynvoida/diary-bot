@@ -105,12 +105,9 @@ async def enforce_maintenance(request: Request, db: AsyncSession, user: User) ->
     if any(_path_matches(path, p) for p in MAINT_EXEMPT_PREFIXES):
         return
 
-    rows = (await db.execute(
-        select(SystemSetting).where(SystemSetting.key.in_(
-            ["maintenance", "maint_targets", "maint_until", "maint_message"]
-        ))
-    )).scalars().all()
-    kv = {r.key: r.value for r in rows}
+    from app.core.settings_cache import settings_map
+
+    kv = await settings_map(db)
     if kv.get("maintenance") != "true":
         return
     until = (kv.get("maint_until") or "").strip()

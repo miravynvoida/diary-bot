@@ -285,6 +285,66 @@ async def find_by_teacher(
     return out
 
 
+async def teacher_week_schedule(db: AsyncSession, user: User, week: int) -> dict:
+    """Неделя преподавателя: все его пары по всем группам, где он ведёт дисциплины."""
+    from app.core.groups import (
+        group_exists,
+        groups_of_stream,
+        is_shared_tag,
+        stream_id_of,
+        visible_groups,
+    )
+    from app.models.models import Subject
+
+    subjects = (
+        await db.execute(select(Subject).where(Subject.teacher_user_id == user.id))
+    ).scalars().all()
+
+    taught: dict[str, list[str]] = {}
+    for s in subjects:
+        g = (s.group_name or "").strip()
+        names: list[str] = []
+        if is_shared_tag(g):
+            names = groups_of_stream(stream_id_of(g))
+        elif group_exists(g):
+            names = [g]
+        for grp in names:
+            taught.setdefault(grp, []).append(s.name or "")
+
+    # Нет назначений — ищем по ФИО в видимых группах (как поиск преподавателя)
+    name_fallback = not taught
+    groups = list(taught) if taught else [g for g in visible_groups(user) if group_exists(g)]
+    aliases = [user.full_name or ""]
+    parts = (user.full_name or "").split()
+    if parts:
+        aliases.append(parts[0])
+
+    monday, sunday = su.week_bounds(week)
+    days_map: dict[str, list] = {d: [] for d in ("ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ")}
+    for i, code in enumerate(("ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ")):
+        day_iso = su.iso(monday + timedelta(days=i))
+        for group in groups:
+            subj_names = taught.get(group) or []
+            for ls in await su.get_day_lessons(db, day_iso, group):
+                name_hit = any(_teacher_match(ls.teacher, a) for a in aliases if a)
+                subj_hit = bool(subj_names) and any(su.same_subject(ls.subject_name, n) for n in subj_names)
+                if not (name_hit or subj_hit):
+                    continue
+                days_map[code].append(_pair_dict(ls, group=group, date_iso=day_iso))
+        days_map[code].sort(key=lambda p: (p.get("pair_number") or 0, p.get("group_name") or ""))
+
+    current = await su.get_current_academic_week(db)
+    return {
+        "group_name": "",
+        "week": week,
+        "current_week": current,
+        "monday": su.iso(monday),
+        "sunday": su.iso(sunday),
+        "days": days_map,
+        "groups": groups,
+    }
+
+
 async def group_week_schedule(db: AsyncSession, group: str, week: int) -> dict:
     """Неделя группы в формате, удобном для TeacherPortal (дни ПН–СБ)."""
     current = await su.get_current_academic_week(db)

@@ -740,6 +740,8 @@ async def update_maintenance(
         allowed = ["fullSite", "grades", "schedule", "homework", "attendance", "materials", "tickets"]
         await set_kv("maint_targets", ",".join(k for k in allowed if payload.targets.get(k)))
     await db.commit()
+    from app.core.settings_cache import invalidate_settings_cache
+    invalidate_settings_cache()
 
     return {"status": "ok", "maintenance": payload.enabled}
 

@@ -46,6 +46,7 @@ export interface GroupWeekResult {
   monday: string;
   sunday: string;
   days: Record<string, CampusPair[]>;
+  groups?: string[];
 }
 
 export const campusApi = {
@@ -71,6 +72,11 @@ export const campusApi = {
 
   groupWeek: (group: GroupName | string, week?: number) =>
     apiFetch<GroupWeekResult>(`/api/campus/groups/${encodeURIComponent(group)}/week`, {
+      query: { week },
+    }),
+
+  myWeek: (week?: number) =>
+    apiFetch<GroupWeekResult>('/api/campus/teachers/me/week', {
       query: { week },
     }),
 };

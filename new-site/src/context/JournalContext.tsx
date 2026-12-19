@@ -515,7 +515,7 @@ export const JournalProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setFeatures(me.features);
   }, []);
 
-  const loadGroupData = useCallback(async (user: User, group: GroupName) => {
+  const loadGroupData = useCallback(async (user: User, group: GroupName, opts?: { skipMe?: boolean }) => {
     const roleSet = new Set([user.role, ...(user.roles || [])]);
     // Создатель (OWNER_IDS) имеет primary=student, но в roles есть founder + isOwner
     const staff =
@@ -528,37 +528,28 @@ export const JournalProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const ownDiary = ['student', 'vip', 'starosta', 'zam_starosta'].some((r) => roleSet.has(r));
     const stillActive = () => groupRef.current === group && userRef.current.id === user.id;
 
+    // Первый экран: без материалов/почты/среднего — они догружаются фоном, чтобы не держать очередь из ~18 запросов
     const [
       subjectsR,
       homeworkR,
       announcementsR,
-      materialsR,
-      ticketsR,
       scheduleR,
-      studentsR,
-      attendanceSummaryR,
       overviewR,
       attendanceTodayR,
-      avgR,
       meR,
     ] = await Promise.allSettled([
       api.fetchSubjects(group),
       api.fetchHomework(group),
       api.fetchAnnouncements(group),
-      api.fetchMaterials(group),
-      api.fetchTickets(group),
       api.fetchSchedule('current', group),
-      staff ? api.fetchStudents(group) : Promise.resolve(null),
-      staff || teacher ? api.fetchAttendanceSummary(group) : Promise.resolve(null),
       ownDiary ? api.fetchOverview(user.id, group) : Promise.resolve(null),
       ownDiary ? api.fetchAttendanceToday(group) : Promise.resolve(null),
-      api.fetchGroupAverage(group),
-      api.fetchMe(group), // режим аттестации и видимость разделов — настройки ГРУППЫ
+      opts?.skipMe ? Promise.resolve(null) : api.fetchMe(group),
     ]);
 
     if (!stillActive()) return;
 
-    if (meR.status === 'fulfilled') {
+    if (meR.status === 'fulfilled' && meR.value) {
       setAttestationModeState(meR.value.attestationMode);
       setVisibilitySettingsState(meR.value.visibility);
       setFeatures(meR.value.features);
@@ -566,8 +557,6 @@ export const JournalProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (subjectsR.status === 'fulfilled') setSubjects(subjectsR.value);
     if (homeworkR.status === 'fulfilled') setHomeworks(homeworkR.value);
     if (announcementsR.status === 'fulfilled') setAnnouncements(announcementsR.value);
-    if (materialsR.status === 'fulfilled') setMaterials(materialsR.value);
-    if (ticketsR.status === 'fulfilled') setTickets(ticketsR.value);
     if (scheduleR.status === 'fulfilled') {
       setSchedulePairs(scheduleR.value.pairs);
       if (scheduleR.value.currentWeek) {
@@ -581,33 +570,15 @@ export const JournalProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }));
       }
     }
-    if (studentsR.status === 'fulfilled' && studentsR.value) setStudents(studentsR.value);
-    if (attendanceSummaryR.status === 'fulfilled' && attendanceSummaryR.value) {
-      setAttendanceRecords(
-        attendanceSummaryR.value
-          .filter((r) => r.status !== 'pending')
-          .map((r) => ({
-            studentId: r.studentId,
-            studentName: r.studentName,
-            groupName: group,
-            status: r.status as AttendanceStatus,
-            missingPairs: r.missingPairs,
-            latePairs: r.latePairs,
-            reason: r.reason,
-            respondedAt: r.respondedAt,
-          }))
-      );
-    }
     if (overviewR.status === 'fulfilled' && overviewR.value) {
       setLessons(overviewR.value.lessons);
       setGrades(overviewR.value.grades);
     }
     if (attendanceTodayR.status === 'fulfilled') setAttendanceToday(attendanceTodayR.value);
-    if (avgR.status === 'fulfilled') setGroupAverage(avgR.value);
 
     // 403 на отдельных модулях ожидаем (ограниченные роли), 503 ERR_MAINTENANCE_ACTIVE — техработы
     // (их уже показывает экран техработ) — не шумим
-    const failed = [subjectsR, homeworkR, announcementsR, materialsR, scheduleR].find(
+    const failed = [subjectsR, homeworkR, announcementsR, scheduleR].find(
       (r) =>
         r.status === 'rejected' &&
         !(
@@ -618,6 +589,36 @@ export const JournalProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (failed && failed.status === 'rejected') {
       showToast(errText(failed.reason), 'error');
     }
+
+    void Promise.allSettled([
+      api.fetchMaterials(group),
+      api.fetchTickets(group),
+      api.fetchGroupAverage(group),
+      staff ? api.fetchStudents(group) : Promise.resolve(null),
+      staff || teacher ? api.fetchAttendanceSummary(group) : Promise.resolve(null),
+    ]).then(([materialsR, ticketsR, avgR, studentsR, attendanceSummaryR]) => {
+      if (!stillActive()) return;
+      if (materialsR.status === 'fulfilled') setMaterials(materialsR.value);
+      if (ticketsR.status === 'fulfilled') setTickets(ticketsR.value);
+      if (avgR.status === 'fulfilled') setGroupAverage(avgR.value);
+      if (studentsR.status === 'fulfilled' && studentsR.value) setStudents(studentsR.value);
+      if (attendanceSummaryR.status === 'fulfilled' && attendanceSummaryR.value) {
+        setAttendanceRecords(
+          attendanceSummaryR.value
+            .filter((r) => r.status !== 'pending')
+            .map((r) => ({
+              studentId: r.studentId,
+              studentName: r.studentName,
+              groupName: group,
+              status: r.status as AttendanceStatus,
+              missingPairs: r.missingPairs,
+              latePairs: r.latePairs,
+              reason: r.reason,
+              respondedAt: r.respondedAt,
+            }))
+        );
+      }
+    });
   }, [showToast]);
 
   // Первичная загрузка
@@ -673,7 +674,7 @@ export const JournalProvider: React.FC<{ children: React.ReactNode }> = ({ child
         applyMe(me);
         setActiveGroupState(group);
 
-        await loadGroupData(me.user, group);
+        await loadGroupData(me.user, group, { skipMe: group === me.user.groupName });
         if (cancelled) return;
         setBootStatus('ready');
 
@@ -721,7 +722,7 @@ export const JournalProvider: React.FC<{ children: React.ReactNode }> = ({ child
     try {
       const me = await api.fetchMe(groupRef.current || undefined);
       applyMe(me);
-      await loadGroupData(me.user, groupRef.current);
+      await loadGroupData(me.user, groupRef.current, { skipMe: true });
       const role = me.user.role;
       const roleSet = new Set([role, ...(me.user.roles || [])]);
       const canTeachers =

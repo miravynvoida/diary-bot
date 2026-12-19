@@ -135,6 +135,7 @@ interface RawMe {
   code?: string;
   login?: string;
   needs_password?: boolean;
+  has_password?: boolean;
   visits_count?: number;
   notification_mode: 'instant' | 'batch_3h' | 'off';
   settings: {
@@ -233,6 +234,7 @@ export function mapMe(raw: RawMe): MeBundle {
       code: raw.code || '',
       login: raw.login || '',
       needsPassword: Boolean(raw.needs_password),
+      hasPassword: Boolean(raw.has_password),
       visitsCount: raw.visits_count || 0,
       isBlocked: Boolean(raw.is_blocked),
       banReason: raw.ban_reason || "",

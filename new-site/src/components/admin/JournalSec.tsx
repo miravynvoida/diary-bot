@@ -5,7 +5,6 @@ import { GradeBadge } from '../common/GradeBadge';
 import { Modal } from '../common/Modal';
 import { CalendarPicker } from '../common/CalendarPicker';
 import { SiteSelect } from '../common/SiteSelect';
-import { GroupSelect } from '../common/GroupSelect';
 import {
   Plus,
   Zap,
@@ -170,8 +169,6 @@ export const JournalSec: React.FC<JournalSecProps> = ({
     lessons,
     grades,
     activeGroup,
-    setActiveGroup,
-    allowedGroups,
     pendingBulkGrades,
     setPendingBulkGrade,
     saveBulkGrades,
@@ -680,19 +677,7 @@ export const JournalSec: React.FC<JournalSecProps> = ({
           Режим старосты: сетка занятий видна, оценки скрыты и недоступны для правок.
         </div>
       )}
-      {/* Группа (для админов/старост) рядом с предметом — как у преподавателей */}
       <div className="flex items-center gap-2 flex-wrap">
-        {allowedGroups.length > 0 && (
-          <GroupSelect
-            groups={allowedGroups}
-            value={activeGroup}
-            onChange={(g) => {
-              haptic('selection');
-              setActiveGroup(g);
-            }}
-            className="shrink-0"
-          />
-        )}
         <SiteSelect
           value={String(selectedSubjectId || '')}
           onChange={(v) => {

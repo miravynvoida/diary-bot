@@ -63,14 +63,19 @@ def sign(user_id: int) -> dict:
 
 
 def test_scholarship_levels():
-    lv = lambda *v: evaluate([(x, "М", "01.10") for x in v])["level"]
-    assert lv() == 0, "без оценок стипендии нет"
-    assert lv("5", "5") == 3
-    assert lv("4", "4") == 1
-    assert lv("5", "4") == 2 and lv("4", "5", "5") == 2
-    assert lv("5", "3") == 0 and lv("4", "2") == 0
-    assert lv("5/4") == 2 and lv("5/3") == 0
-    assert lv("Н", "Зач", "·", "5") == 3, "Н/Зач/· — не оценки"
+    lv = lambda *rows: evaluate(rows)["level"]
+    one = lambda *v: evaluate([(x, "М", "01.10") for x in v])["level"]
+    assert one() == 0, "без оценок стипендии нет"
+    assert one("5", "5") == 3
+    assert one("4", "4") == 1
+    assert one("5", "4") == 3, "средний 4.5 по дисциплине — это «5»"
+    assert one("5", "5", "5", "3") == 3, "одна тройка не роняет стипендию, если средний дисциплины «5»"
+    assert one("4", "4", "3") == 1, "средний 3.67 округляется до «4»"
+    assert one("3", "3") == 0
+    assert lv(("5", "Математика", "01.10"), ("4", "Физика", "02.10")) == 2
+    assert lv(("5", "Математика", "01.10"), ("3", "Физика", "02.10")) == 0
+    assert one("5/4") == 3 and one("5/3") == 1
+    assert one("Н", "Зач", "·", "5") == 3, "Н/Зач/· — не оценки"
     assert evaluate([("3", "Физика", "02.10")])["blockers"][0]["subject"] == "Физика"
 
 

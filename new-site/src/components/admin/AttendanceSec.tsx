@@ -2,14 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { RefreshCw, MessageSquareText, ChevronRight } from 'lucide-react';
 import { useJournal } from '../../context/JournalContext';
 import { Modal } from '../common/Modal';
-import { GroupSelect } from '../common/GroupSelect';
-
 export const AttendanceSec: React.FC = () => {
   const {
     students,
     activeGroup,
-    setActiveGroup,
-    allowedGroups,
     attendanceRecords,
     refreshAttendance,
     haptic,
@@ -33,20 +29,6 @@ export const AttendanceSec: React.FC = () => {
 
   return (
     <div className="space-y-4 pb-12">
-      {allowedGroups.length > 0 && (
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] text-ink-6">Группа</span>
-          <GroupSelect
-            groups={allowedGroups}
-            value={activeGroup}
-            onChange={(g) => {
-              haptic('selection');
-              setActiveGroup(g);
-            }}
-          />
-        </div>
-      )}
-
       {/* Unified Summary Strip */}
       <div className="surface rounded-2xl grid grid-cols-3 sm:grid-cols-6 divide-x divide-ov/[0.06] text-center">
         <div className="py-3.5 px-2">

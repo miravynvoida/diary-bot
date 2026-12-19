@@ -5,7 +5,6 @@ import { copyScheduleWeek, fetchScheduleForEditor, saveScheduleWeek, postWeekBre
 import { ApiError } from '../../api/client';
 import { getWeekRangeText } from '../../utils/calendar';
 import { Modal } from '../common/Modal';
-import { GroupSelect } from '../common/GroupSelect';
 import { SiteSelect } from '../common/SiteSelect';
 import { CampusTools } from '../common/CampusTools';
 import { ChevronLeft, ChevronRight, Copy, Save, Edit3, Upload, CalendarOff, FileSpreadsheet } from 'lucide-react';
@@ -47,8 +46,6 @@ const PRESETS: Record<string, { teacher: string; room: string; type: string }> =
 export const ScheduleSec: React.FC = () => {
   const {
     activeGroup,
-    setActiveGroup,
-    allowedGroups,
     subjects,
     platformMode,
     scheduleMeta,
@@ -302,23 +299,9 @@ export const ScheduleSec: React.FC = () => {
 
   return (
     <div className="space-y-4 pb-20">
-      {allowedGroups.length > 0 && (
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] text-ink-6">Группа</span>
-          <GroupSelect
-            groups={allowedGroups}
-            value={activeGroup}
-            onChange={(g) => {
-              haptic('selection');
-              setActiveGroup(g);
-            }}
-          />
-        </div>
-      )}
-
       {/* Week Controls */}
-      <div className="surface p-3 rounded-2xl flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+      <div className="surface p-3 rounded-2xl flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-2 min-w-0">
           <button
             onClick={() => {
               changeWeek(activeWeek - 1);
@@ -347,7 +330,7 @@ export const ScheduleSec: React.FC = () => {
           </button>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 sm:justify-end">
           <button
             onClick={() => {
               haptic('light');
@@ -414,7 +397,7 @@ export const ScheduleSec: React.FC = () => {
             <div className="text-xs font-medium text-ink">Недель в семестре</div>
             <div className="text-[11px] text-ink-6">Сколько недель доступно в редакторе (1–40)</div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <input
               type="number"
               min={1}
@@ -427,7 +410,7 @@ export const ScheduleSec: React.FC = () => {
               type="button"
               disabled={savingWeeks || weeksDraft === String(totalWeeks)}
               onClick={() => void handleSaveTotalWeeks()}
-              className="h-8 px-3 rounded-lg bg-inverse hover:bg-inverse-hover disabled:opacity-40 text-on-inverse text-xs font-semibold cursor-pointer"
+              className="h-8 px-3 rounded-lg bg-inverse hover:bg-inverse-hover disabled:opacity-40 text-on-inverse text-xs font-semibold cursor-pointer whitespace-nowrap"
             >
               {savingWeeks ? '…' : 'Сохранить'}
             </button>

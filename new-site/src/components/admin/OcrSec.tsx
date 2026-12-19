@@ -20,7 +20,6 @@ import {
 } from '../../utils/calendar';
 import { SiteSelect } from '../common/SiteSelect';
 import { CalendarPicker } from '../common/CalendarPicker';
-import { GroupSelect } from '../common/GroupSelect';
 
 const JSON_GRADES_EXAMPLE = `{
   "grades": [
@@ -42,8 +41,6 @@ export const OcrSec: React.FC = () => {
     subjects,
     students,
     activeGroup,
-    setActiveGroup,
-    allowedGroups,
     loadJournal,
     openAdminSection,
     showToast,
@@ -361,20 +358,6 @@ export const OcrSec: React.FC = () => {
               Заполните параметры пары и выберите способ внесения оценок
             </p>
           </div>
-
-          {allowedGroups.length > 0 && (
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] text-ink-6">Группа</span>
-              <GroupSelect
-                groups={allowedGroups}
-                value={activeGroup}
-                onChange={(g) => {
-                  haptic('selection');
-                  setActiveGroup(g);
-                }}
-              />
-            </div>
-          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
             <div>

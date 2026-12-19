@@ -9,7 +9,6 @@ import {
 } from '../../api';
 import { ApiError } from '../../api/client';
 import { useJournal } from '../../context/JournalContext';
-import { GroupSelect } from '../common/GroupSelect';
 
 const MODES: { id: JoinMode; label: string; hint: string }[] = [
   { id: 'approve', label: 'С подтверждением', hint: 'Человек выбирает себя в списке, староста подтверждает одним нажатием. Рекомендуется.' },
@@ -19,8 +18,7 @@ const MODES: { id: JoinMode; label: string; hint: string }[] = [
 
 /** Вход без раздачи кодов: универсальная страница /join/{token} + заявки на подтверждение. */
 export const JoinPanel: React.FC = () => {
-  const { activeGroup, setActiveGroup, allowedGroups, refreshStudents, showToast, haptic } =
-    useJournal();
+  const { activeGroup, refreshStudents, showToast, haptic } = useJournal();
   const [data, setData] = useState<JoinOverview | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -74,15 +72,8 @@ export const JoinPanel: React.FC = () => {
           Вход по ссылке
         </h2>
         <div className="flex items-center gap-2">
-          {allowedGroups.length > 0 && (
-            <GroupSelect
-              groups={allowedGroups}
-              value={activeGroup}
-              onChange={(g) => {
-                haptic('selection');
-                setActiveGroup(g);
-              }}
-            />
+          {activeGroup && (
+            <span className="text-[11px] text-ink-6 whitespace-nowrap">{activeGroup}</span>
           )}
           {data && (
             <span className="text-[11px] text-ink-6 whitespace-nowrap">

@@ -2,6 +2,7 @@ import React from 'react';
 import { useJournal, AdminTab } from '../../context/JournalContext';
 import { ArrowLeft } from 'lucide-react';
 import { ThemeToggle } from '../common/ThemeToggle';
+import { GroupSelect } from '../common/GroupSelect';
 
 const TAB_TITLES: Record<AdminTab, string> = {
   journal: 'Журнал оценок',
@@ -55,6 +56,9 @@ export const AdminHeader: React.FC = () => {
     setAdminShowHub,
     platformMode,
     haptic,
+    allowedGroups,
+    activeGroup,
+    setActiveGroup,
   } = useJournal();
 
   const isWeb = platformMode === 'web';
@@ -117,18 +121,32 @@ export const AdminHeader: React.FC = () => {
 
         <div className="min-w-0">
           <h1 className="font-semibold text-sm text-ink truncate tracking-tight">
-            {isWeb ? TAB_TITLES[activeAdminTab] : adminShowHub ? 'Управление' : TAB_TITLES[activeAdminTab]}
+            {currentUser.fullName}
           </h1>
           <div className="text-[11px] text-ink-6 truncate">
             {ROLE_CABINET_LABEL[currentUser.role] ||
               (currentUser.role === 'uch_otdel' ? 'Уч. отдел' : null) ||
               (currentUser.role === 'zam_starosta' ? 'Зам. старосты' : null) ||
               'Кабинет'}
+            {' · '}
+            {isWeb ? TAB_TITLES[activeAdminTab] : adminShowHub ? 'Управление' : TAB_TITLES[activeAdminTab]}
           </div>
         </div>
       </div>
 
-      <ThemeToggle />
+      <div className="flex items-center gap-2 shrink-0">
+        {allowedGroups.length > 0 && (
+          <GroupSelect
+            groups={allowedGroups}
+            value={activeGroup}
+            onChange={(g) => {
+              haptic('selection');
+              setActiveGroup(g);
+            }}
+          />
+        )}
+        <ThemeToggle />
+      </div>
     </header>
   );
 };

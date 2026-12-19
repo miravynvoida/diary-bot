@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { useJournal } from '../../context/JournalContext';
 import { Subject } from '../../types';
 import { Check } from 'lucide-react';
-import { GroupSelect } from '../common/GroupSelect';
 
 interface Draft {
   minGrade: string;
@@ -104,8 +103,7 @@ const RequirementCard: React.FC<{ subject: Subject }> = ({ subject }) => {
 };
 
 export const RequirementsSec: React.FC<{ onlyMine?: boolean }> = ({ onlyMine = false }) => {
-  const { subjects, activeGroup, setActiveGroup, allowedGroups, currentUser, isTeacher, isCurator, haptic } =
-    useJournal();
+  const { subjects, activeGroup, currentUser, isTeacher } = useJournal();
 
   const list =
     onlyMine || isTeacher
@@ -114,19 +112,6 @@ export const RequirementsSec: React.FC<{ onlyMine?: boolean }> = ({ onlyMine = f
 
   return (
     <div className="space-y-4 pb-12">
-      {allowedGroups.length > 0 && !onlyMine && (!isTeacher || isCurator) && (
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] text-ink-6">Группа</span>
-          <GroupSelect
-            groups={allowedGroups}
-            value={activeGroup}
-            onChange={(g) => {
-              haptic('selection');
-              setActiveGroup(g);
-            }}
-          />
-        </div>
-      )}
       <p className="text-xs text-ink-6 leading-relaxed px-1">
         {isTeacher || onlyMine
           ? 'Задайте критерии «автомата» по своим дисциплинам — студенты увидят их в кабинете.'

@@ -85,7 +85,7 @@ export const ScholarshipCard: React.FC = () => {
         <div className="flex items-center gap-3 text-[11px] font-mono tabular-nums text-ink-5">
           {(['5', '4', '3', '2'] as const).map((k) => (
             <span key={k}>
-              «{k}»: <span className="text-ink-2">{info.counts[k]}</span>
+              ср. «{k}»: <span className="text-ink-2">{info.counts[k]}</span>
             </span>
           ))}
         </div>
@@ -98,7 +98,7 @@ export const ScholarshipCard: React.FC = () => {
           <div className="text-rose-300/90 font-medium">Мешают получить стипендию:</div>
           {info.blockers.map((b, i) => (
             <div key={i}>
-              {b.subject} · {b.date} · «{b.value}»
+              {b.subject} · средний {b.value}
             </div>
           ))}
         </div>

@@ -6,7 +6,6 @@ import type { HomeworkFile, HomeworkItem, UpcomingLesson } from '../../types';
 import { HomeworkAttachments } from '../common/HomeworkAttachments';
 import { SiteSelect } from '../common/SiteSelect';
 import { SiteCheckbox } from '../common/SiteCheckbox';
-import { GroupSelect } from '../common/GroupSelect';
 
 /** Значение селекта срока: '' — без срока, 'custom' — свой текст, иначе «ГГГГ-ММ-ДД|номер пары» */
 const CUSTOM = 'custom';
@@ -15,8 +14,6 @@ export const HomeworkSec: React.FC = () => {
   const {
     subjects,
     activeGroup,
-    setActiveGroup,
-    allowedGroups,
     homeworks,
     archivedHomeworks,
     loadArchivedHomework,
@@ -168,20 +165,6 @@ export const HomeworkSec: React.FC = () => {
 
   return (
     <div className="space-y-5 pb-12">
-      {allowedGroups.length > 0 && (
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] text-ink-6">Группа</span>
-          <GroupSelect
-            groups={allowedGroups}
-            value={activeGroup}
-            onChange={(g) => {
-              haptic('selection');
-              setActiveGroup(g);
-            }}
-          />
-        </div>
-      )}
-
       {/* Publication Form */}
       <div className="surface p-4 rounded-2xl space-y-3">
         <div className="flex items-center justify-between gap-2">

@@ -11,10 +11,9 @@ import {
 } from '../../api';
 import { ApiError } from '../../api/client';
 import { useJournal } from '../../context/JournalContext';
-import { GroupSelect } from '../common/GroupSelect';
 
 export const TeacherBroadcastSec: React.FC = () => {
-  const { activeGroup, setActiveGroup, allowedGroups, showToast, haptic } = useJournal();
+  const { activeGroup, showToast, haptic } = useJournal();
   const [text, setText] = useState('');
   const [files, setFiles] = useState<BroadcastAttachment[]>([]);
   const [templates, setTemplates] = useState<BroadcastTemplate[]>([]);
@@ -98,16 +97,7 @@ export const TeacherBroadcastSec: React.FC = () => {
             <Megaphone size={16} strokeWidth={1.85} className="text-ink-5" />
             Рассылка группе
           </div>
-          {allowedGroups.length > 0 && (
-            <GroupSelect
-              groups={allowedGroups}
-              value={activeGroup}
-              onChange={(g) => {
-                haptic('light');
-                setActiveGroup(g);
-              }}
-            />
-          )}
+          {activeGroup && <span className="text-[11px] text-ink-6">{activeGroup}</span>}
         </div>
 
         {templates.length > 0 && (

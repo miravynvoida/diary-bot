@@ -1,16 +1,17 @@
-"""Уровни стипендии: бот сам считает по оценкам студента.
+"""Уровни стипендии: бот считает по среднему баллу каждой дисциплины.
 
-  0 — без стипендии (есть «2» или «3», либо ещё нет ни одной оценки)
-  1 — оценки только «хорошо» (4), без двоек и троек
-  2 — «хорошо» и «отлично» (4 и 5)
-  3 — только «отлично» (5)
+  0 — без стипендии (есть дисциплина со средним ниже 3.5, либо ещё нет оценок)
+  1 — средние только «хорошо» (округление до 4), без троек и двоек
+  2 — средние «хорошо» и «отлично» (4 и 5)
+  3 — средние только «отлично» (5)
 
-В расчёт идут все числовые оценки журнала студента; «Н», «Зач», «·» и т. п. не оценки. В клетке «5/4» учитываются обе.
+В средний балл дисциплины идут числовые оценки журнала; «Н», «Зач», «·» и т. п. не оценки.
+В клетке «5/4» учитываются обе. Среднее 4.5 и выше считается «5», от 3.5 — «4».
 """
 from __future__ import annotations
 
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,19 +31,44 @@ def grade_digits(value: str | None) -> list[int]:
     return [int(x) for x in _DIGIT.findall(value or "")]
 
 
+def average_to_mark(avg: float) -> int:
+    if avg >= 4.5:
+        return 5
+    if avg >= 3.5:
+        return 4
+    if avg >= 2.5:
+        return 3
+    return 2
+
+
+def subject_averages(entries: list[tuple[str, str, str]]) -> list[tuple[str, float, int]]:
+    """По каждой дисциплине: (название, средний балл, оценка 2–5)."""
+    buckets: dict[str, list[int]] = defaultdict(list)
+    for value, subject, _date_str in entries:
+        digits = grade_digits(value)
+        if digits:
+            buckets[subject or "—"].extend(digits)
+    out: list[tuple[str, float, int]] = []
+    for subject, digits in buckets.items():
+        avg = round(sum(digits) / len(digits), 2)
+        out.append((subject, avg, average_to_mark(avg)))
+    out.sort(key=lambda row: row[0].casefold())
+    return out
+
+
 def evaluate(entries: list[tuple[str, str, str]]) -> dict:
-    """entries — (значение оценки, дисциплина, дата занятия). Возвращает уровень, разбор и подсказку."""
+    """entries — (значение оценки, дисциплина, дата занятия). Уровень считается по средним дисциплин."""
+    rows = subject_averages(entries)
     counts: Counter[int] = Counter()
     low: list[dict] = []
     fours: list[dict] = []
-    for value, subject, date_str in entries:
-        for d in grade_digits(value):
-            counts[d] += 1
-            item = {"subject": subject, "date": date_str, "value": str(d)}
-            if d <= 3:
-                low.append(item)
-            elif d == 4:
-                fours.append(item)
+    for subject, avg, mark in rows:
+        counts[mark] += 1
+        item = {"subject": subject, "date": "", "value": f"{avg:.2f}"}
+        if mark <= 3:
+            low.append(item)
+        elif mark == 4:
+            fours.append(item)
     total = sum(counts.values())
     has_low = counts[2] + counts[3] > 0
 
@@ -50,22 +76,25 @@ def evaluate(entries: list[tuple[str, str, str]]) -> dict:
         level, hint = 0, "Пока нет оценок — уровень появится после первых отметок."
     elif has_low:
         level = 0
-        hint = f"Есть оценки «2»/«3» ({counts[2] + counts[3]} шт.) — их нужно исправить, чтобы получить стипендию."
+        hint = (
+            f"Есть дисциплины со средним ниже 3.5 ({counts[2] + counts[3]} шт.) — "
+            "их нужно подтянуть, чтобы получить стипендию."
+        )
     elif counts[4] == 0:
-        level, hint = 3, "Максимальный уровень — держим только «5»."
+        level, hint = 3, "Максимальный уровень — по всем дисциплинам средний «5»."
     elif counts[5] == 0:
-        level, hint = 1, "Чтобы подняться на 2 уровень, нужны «5» вместе с «4» (без «3» и «2»)."
+        level, hint = 1, "Чтобы подняться на 2 уровень, нужны дисциплины со средним «5» вместе с «4»."
     else:
         level = 2
-        hint = f"Чтобы получить 3 уровень, исправь «4» на «5» ({counts[4]} шт.)."
+        hint = f"Чтобы получить 3 уровень, подними средний до «5» по дисциплинам с «4» ({counts[4]} шт.)."
 
     return {
         "level": level,
         "label": LEVEL_LABELS[level],
         "total": total,
         "counts": {"5": counts[5], "4": counts[4], "3": counts[3], "2": counts[2]},
-        "blockers": low[:6],        # что мешает получить стипендию
-        "fours": fours[:6],         # что мешает получить 3 уровень
+        "blockers": low[:6],
+        "fours": fours[:6],
         "hint": hint,
     }
 

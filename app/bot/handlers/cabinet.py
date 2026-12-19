@@ -210,6 +210,10 @@ async def cb_mode_cycle(call: types.CallbackQuery, user: User | None = None):
         u.notification_mode = order[(cur + 1) % len(order)]
         await session.commit()
         await session.refresh(u)
+    if u.notification_mode in ("instant", "off"):
+        from app.services.grade_notify import flush_pending_grade_notifications
+
+        await flush_pending_grade_notifications(student_ids=[u.id])
     await _rerender(call, u)
     label = {"instant": "мгновенно", "batch_3h": "сводка 3ч", "off": "выключены"}[u.notification_mode]
     await call.answer(f"Оценки: {label}")

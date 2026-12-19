@@ -21,6 +21,7 @@ import {
   Inbox,
   Library,
   ListTree,
+  BookMarked,
 } from 'lucide-react';
 
 interface AdminTabsProps {
@@ -154,6 +155,19 @@ export const AdminTabs: React.FC<AdminTabsProps> = ({ mode = 'hub' }) => {
       meta: `${subjects.length} предм.`,
       icon: Target,
     },
+    {
+      id: 'structure',
+      label: 'Потоки и группы',
+      subtitle: 'Потоки, группы, студенты, кураторы и старосты',
+      meta: 'Изоляция данных',
+      icon: Layers,
+    },
+    {
+      id: 'disciplines',
+      label: 'Дисциплины',
+      subtitle: 'Справочник предметов и преподаватели, которые их ведут',
+      icon: BookMarked,
+    },
   ];
 
   const creatorItems: AdminMenuItem[] = [
@@ -168,13 +182,6 @@ export const AdminTabs: React.FC<AdminTabsProps> = ({ mode = 'hub' }) => {
       label: 'Режим работы',
       subtitle: 'Контрольная неделя, техработы, видимость',
       icon: Sliders,
-    },
-    {
-      id: 'structure',
-      label: 'Потоки и группы',
-      subtitle: 'Создание потоков, групп, дисциплин и студентов',
-      meta: 'Изоляция данных',
-      icon: Layers,
     },
     {
       id: 'roles',
@@ -232,6 +239,7 @@ export const AdminTabs: React.FC<AdminTabsProps> = ({ mode = 'hub' }) => {
     tickets: 'mail',
     vips: 'vip',
     structure: 'structure',
+    disciplines: 'structure',
     modes: 'modes_visibility',
   };
   const hiddenTabs = new Set<AdminTab>(['materials', 'vips']); // VIP удалён; materials — legacy id
@@ -251,6 +259,8 @@ export const AdminTabs: React.FC<AdminTabsProps> = ({ mode = 'hub' }) => {
       'news',
       'tickets',
       'requirements',
+      'structure',
+      'disciplines',
     ]);
     for (const g of allGroups) {
       for (const item of g.items) {

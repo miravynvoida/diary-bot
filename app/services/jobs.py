@@ -49,6 +49,13 @@ async def _tick_inner():
     async with AsyncSessionLocal() as session:
         await archive_expired_homework(session, n)  # пара прошла → ДЗ в архив
 
+    try:
+        from app.services.grade_notify import flush_pending_grade_notifications
+
+        await flush_pending_grade_notifications()
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️ instant grade notify: {e!r}")
+
     for group in all_group_names():
         await _attendance_flow(n, day, group)
         await _pair_reminders(n, day, group)

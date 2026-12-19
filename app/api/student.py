@@ -10,7 +10,7 @@ from app.core.group_settings import get_group_setting
 from app.core.security import get_current_user, get_authenticated_user, verify_group_access, resolve_scope
 from app.core.groups import (
     visible_groups, default_group_for, all_streams, stream_id_of, get_stream, scope_names, visible_stream_ids,
-    is_global_admin, group_exists,
+    is_global_admin, group_exists, is_shared_tag,
 )
 from app.core.maintenance import MAINT_TARGET_KEYS, parse_maint_targets  # noqa: F401  (реэкспорт для совместимости)
 from app.core.config import MSK, ADMIN_IDS, BETA_TEST
@@ -246,6 +246,8 @@ async def update_notification_settings(
     db: AsyncSession = Depends(get_db),
 ):
     fresh = await db.get(User, user.id)
+    if not fresh:
+        raise HTTPException(status_code=404, detail="Пользователь не найден")
 
     if payload.notification_mode is not None:
         if payload.notification_mode not in ("instant", "batch_3h", "off"):
@@ -284,6 +286,10 @@ async def update_notification_settings(
         fresh.theme = payload.theme
 
     await db.commit()
+    if payload.notification_mode in ("instant", "off"):
+        from app.services.grade_notify import flush_pending_grade_notifications
+
+        await flush_pending_grade_notifications(student_ids=[fresh.id])
     return {
         "status": "ok",
         "settings": {
@@ -335,6 +341,10 @@ async def get_subjects(
             names.update(scope_names(g))
         stmt = stmt.where(Subject.group_name.in_(sorted(names)))
     subjects = (await db.execute(stmt)).scalars().all()
+    if resolved_group and not is_shared_tag(resolved_group):
+        from app.services.structure import prefer_group_subjects
+
+        subjects = prefer_group_subjects(list(subjects), resolved_group)
 
     # Для преподавателя / куратора (не админ, не староста/зам, не студент):
     # в курируемой группе — все предметы, в остальных группах — только назначенные ему (teacher_user_id).

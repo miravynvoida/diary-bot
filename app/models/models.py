@@ -564,6 +564,25 @@ class UserCuratorGroup(Base):
     group_name: Mapped[str] = mapped_column(String(20), index=True)
 
 
+class DisciplineCatalog(Base):
+    """Справочник дисциплин университета. Группы получают копии в `subjects`."""
+    __tablename__ = "discipline_catalog"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100), unique=True, index=True)
+    emoji: Mapped[str] = mapped_column(String(10), default="📚")
+
+
+class DisciplineTeacher(Base):
+    """Преподаватели, которые могут вести дисциплину из справочника."""
+    __tablename__ = "discipline_teachers"
+    __table_args__ = (UniqueConstraint("discipline_id", "teacher_user_id", name="uq_discipline_teacher"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    discipline_id: Mapped[int] = mapped_column(ForeignKey("discipline_catalog.id", ondelete="CASCADE"), index=True)
+    teacher_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+
+
 class StudentChangeRequest(Base):
     """Заявка старосты/зама на create/update/delete карточки студента (коды — без заявки)."""
     __tablename__ = "student_change_requests"

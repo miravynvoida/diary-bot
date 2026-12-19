@@ -272,7 +272,6 @@ async def set_roles(db: AsyncSession, user: User, roles: set[str], *, sync_prima
         primary = compute_primary(clean, ranks) or ROLE_STUDENT
         user.role = primary
     invalidate_access_cache(user.id)
-    invalidate_access_cache(user_id)
     return clean
 
 

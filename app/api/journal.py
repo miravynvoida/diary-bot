@@ -445,6 +445,10 @@ async def save_grades_bulk(
                 ))
 
     await db.commit()
+    from app.services.grade_notify import flush_pending_grade_notifications
+
+    student_ids = [item.student_id for item in payload.grades]
+    await flush_pending_grade_notifications(student_ids=student_ids)
     return {"status": "bulk_saved"}
 
 @router.post("/grade/urgent")
@@ -482,7 +486,7 @@ async def urgent_update_grade(
         grade.value = data.new_value
         grade.comment = data.comment
         grade.modifier = mod
-        grade.is_notified = True
+        grade.is_notified = False
     else:
         grade = Grade(
             student_id=data.student_id,
@@ -490,7 +494,7 @@ async def urgent_update_grade(
             value=data.new_value,
             comment=data.comment,
             modifier=mod,
-            is_notified=True
+            is_notified=False
         )
         db.add(grade)
 
@@ -506,7 +510,9 @@ async def urgent_update_grade(
         created_at_msk=now_msk
     ))
     await db.commit()
+    from app.services.grade_notify import flush_pending_grade_notifications
 
+    await flush_pending_grade_notifications(student_ids=[data.student_id])
     return {"status": "ok", "new_value": data.new_value}
 
 
@@ -804,6 +810,9 @@ async def _apply_json_grades(
         saved += 1
 
     await db.commit()
+    from app.services.grade_notify import flush_pending_grade_notifications
+
+    await flush_pending_grade_notifications()
     return {
         "status": "ok",
         "saved_count": saved,

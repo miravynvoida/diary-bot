@@ -55,12 +55,13 @@ export type AdminTab =
   | 'approvals'
   | 'roles'
   | 'library'
-  | 'topics';
+  | 'topics'
+  | 'disciplines';
 
 const ADMIN_TABS: AdminTab[] = [
   'journal', 'codes', 'teachers', 'attendance', 'hw', 'schedule', 'campus', 'ocr', 'news',
   'materials', 'library', 'topics', 'tickets', 'vips', 'analytics', 'requirements', 'modes',
-  'structure', 'stats', 'permissions', 'pranks', 'attSanctions', 'approvals', 'roles',
+  'structure', 'disciplines', 'stats', 'permissions', 'pranks', 'attSanctions', 'approvals', 'roles',
 ];
 
 export type TestScreenType =
@@ -686,7 +687,7 @@ export const JournalProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (openAdmin) {
           const tab = urlParams.get('tab');
           setIsAdminViewState(true);
-          if (tab && ADMIN_TABS.includes(tab as AdminTab) && ((tab !== 'structure' && tab !== 'stats' && tab !== 'permissions' && tab !== 'pranks' && tab !== 'attSanctions' && tab !== 'teachers') || me.isAdmin) && ((tab !== 'stats' && tab !== 'permissions' && tab !== 'pranks' && tab !== 'attSanctions') || me.isOwner)) {
+          if (tab && ADMIN_TABS.includes(tab as AdminTab) && ((tab !== 'structure' && tab !== 'disciplines' && tab !== 'stats' && tab !== 'permissions' && tab !== 'pranks' && tab !== 'attSanctions' && tab !== 'teachers') || me.isAdmin) && ((tab !== 'stats' && tab !== 'permissions' && tab !== 'pranks' && tab !== 'attSanctions') || me.isOwner)) {
             setActiveAdminTab(tab as AdminTab);
             setAdminShowHub(false);
           } else if (forceStaff && !getPlatformBridge().initData && window.innerWidth >= 1024) {

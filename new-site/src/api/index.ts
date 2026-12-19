@@ -2116,6 +2116,215 @@ export async function bulkAddStudentsApi(group: GroupName, names: string[]): Pro
   };
 }
 
+export interface CatalogDiscipline {
+  id: number;
+  name: string;
+  emoji: string;
+  teacherIds: number[];
+  teachers: { id: number; fullName: string }[];
+}
+
+export interface SubjectAssign {
+  name: string;
+  teacherUserId: number | null;
+}
+
+export interface GroupSetup {
+  id: number;
+  name: string;
+  streamId: number;
+  streamName: string;
+  subjects: { id: number; name: string; emoji: string; teacherUserId: number | null; teacher: string }[];
+  students: { id: number; fullName: string; role: string }[];
+  starostaId: number | null;
+  curatorId: number | null;
+  curatorName: string;
+  createdStudents?: BulkStudentsResult;
+}
+
+export interface StreamSetup {
+  id: number;
+  name: string;
+  sharedTag: string;
+  subjects: { id: number; name: string; emoji: string; teacherUserId: number | null; teacher: string }[];
+  groups: string[];
+  copied?: number;
+}
+
+function mapGroupSetup(raw: {
+  id: number;
+  name: string;
+  stream_id: number;
+  stream_name: string;
+  subjects: { id: number; name: string; emoji: string; teacher_user_id: number | null; teacher: string }[];
+  students: { id: number; full_name: string; role: string }[];
+  starosta_id: number | null;
+  curator_id: number | null;
+  curator_name: string;
+  created_students?: { created: { full_name: string; login?: string; code: string }[]; skipped: { name: string; reason: string }[] };
+}): GroupSetup {
+  return {
+    id: raw.id,
+    name: raw.name,
+    streamId: raw.stream_id,
+    streamName: raw.stream_name,
+    subjects: raw.subjects.map((s) => ({
+      id: s.id,
+      name: s.name,
+      emoji: s.emoji,
+      teacherUserId: s.teacher_user_id,
+      teacher: s.teacher,
+    })),
+    students: raw.students.map((s) => ({ id: s.id, fullName: s.full_name, role: s.role })),
+    starostaId: raw.starosta_id,
+    curatorId: raw.curator_id,
+    curatorName: raw.curator_name,
+    createdStudents: raw.created_students
+      ? {
+          created: raw.created_students.created.map((c) => ({
+            fullName: c.full_name,
+            login: c.login || '',
+            code: c.code,
+          })),
+          skipped: raw.created_students.skipped,
+        }
+      : undefined,
+  };
+}
+
+export async function fetchDisciplinesApi(): Promise<CatalogDiscipline[]> {
+  const raw = await apiFetch<{
+    disciplines: { id: number; name: string; emoji: string; teacher_ids: number[]; teachers: { id: number; full_name: string }[] }[];
+  }>('/api/admin/disciplines');
+  return raw.disciplines.map((d) => ({
+    id: d.id,
+    name: d.name,
+    emoji: d.emoji,
+    teacherIds: d.teacher_ids || [],
+    teachers: (d.teachers || []).map((t) => ({ id: t.id, fullName: t.full_name })),
+  }));
+}
+
+export async function createDisciplineApi(name: string, emoji = '📚'): Promise<void> {
+  await apiFetch('/api/admin/disciplines', { method: 'POST', body: { name, emoji } });
+}
+
+export async function updateDisciplineApi(id: number, name: string, emoji = '📚'): Promise<void> {
+  await apiFetch(`/api/admin/disciplines/${id}`, { method: 'PUT', body: { name, emoji } });
+}
+
+export async function deleteDisciplineApi(id: number): Promise<void> {
+  await apiFetch(`/api/admin/disciplines/${id}`, { method: 'DELETE' });
+}
+
+export async function setDisciplineTeachersApi(id: number, teacherIds: number[]): Promise<void> {
+  await apiFetch(`/api/admin/disciplines/${id}/teachers`, { method: 'PUT', body: { teacher_ids: teacherIds } });
+}
+
+export async function fetchGroupSetupApi(group: string): Promise<GroupSetup> {
+  return mapGroupSetup(await apiFetch(`/api/admin/groups/${encodeURIComponent(group)}/setup`));
+}
+
+export async function createGroupSetupApi(payload: {
+  name: string;
+  streamId: number;
+  studentsText: string;
+  subjects: SubjectAssign[];
+  curatorId: number | null;
+  starostaName?: string | null;
+}): Promise<GroupSetup> {
+  return mapGroupSetup(
+    await apiFetch('/api/admin/groups/setup', {
+      method: 'POST',
+      body: {
+        name: payload.name,
+        stream_id: payload.streamId,
+        students_text: payload.studentsText,
+        subjects: payload.subjects.map((s) => ({ name: s.name, teacher_user_id: s.teacherUserId })),
+        curator_id: payload.curatorId,
+        starosta_name: payload.starostaName || null,
+      },
+    }),
+  );
+}
+
+export async function updateGroupSetupApi(
+  group: string,
+  payload: {
+    streamId?: number;
+    studentsText: string;
+    subjects: SubjectAssign[];
+    curatorId: number | null;
+    starostaId: number | null;
+  },
+): Promise<GroupSetup> {
+  return mapGroupSetup(
+    await apiFetch(`/api/admin/groups/${encodeURIComponent(group)}/setup`, {
+      method: 'PUT',
+      body: {
+        stream_id: payload.streamId ?? null,
+        students_text: payload.studentsText,
+        subjects: payload.subjects.map((s) => ({ name: s.name, teacher_user_id: s.teacherUserId })),
+        curator_id: payload.curatorId,
+        starosta_id: payload.starostaId,
+      },
+    }),
+  );
+}
+
+export async function fetchStreamSetupApi(streamId: number): Promise<StreamSetup> {
+  const raw = await apiFetch<{
+    id: number;
+    name: string;
+    shared_tag: string;
+    subjects: { id: number; name: string; emoji: string; teacher_user_id: number | null; teacher: string }[];
+    groups: string[];
+    copied?: number;
+  }>(`/api/admin/streams/${streamId}/setup`);
+  return {
+    id: raw.id,
+    name: raw.name,
+    sharedTag: raw.shared_tag,
+    subjects: raw.subjects.map((s) => ({
+      id: s.id,
+      name: s.name,
+      emoji: s.emoji,
+      teacherUserId: s.teacher_user_id,
+      teacher: s.teacher,
+    })),
+    groups: raw.groups,
+    copied: raw.copied,
+  };
+}
+
+export async function updateStreamSetupApi(streamId: number, subjects: SubjectAssign[]): Promise<StreamSetup> {
+  const raw = await apiFetch<{
+    id: number;
+    name: string;
+    shared_tag: string;
+    subjects: { id: number; name: string; emoji: string; teacher_user_id: number | null; teacher: string }[];
+    groups: string[];
+    copied?: number;
+  }>(`/api/admin/streams/${streamId}/setup`, {
+    method: 'PUT',
+    body: { subjects: subjects.map((s) => ({ name: s.name, teacher_user_id: s.teacherUserId })) },
+  });
+  return {
+    id: raw.id,
+    name: raw.name,
+    sharedTag: raw.shared_tag,
+    subjects: raw.subjects.map((s) => ({
+      id: s.id,
+      name: s.name,
+      emoji: s.emoji,
+      teacherUserId: s.teacher_user_id,
+      teacher: s.teacher,
+    })),
+    groups: raw.groups,
+    copied: raw.copied,
+  };
+}
+
 /** scope — конкретная группа или общий тег потока (дисциплина на весь поток). */
 export async function createSubjectApi(name: string, scope: string, emoji?: string, teacher?: string): Promise<void> {
   await apiFetch('/api/admin/subjects', {

@@ -343,6 +343,9 @@ async def apply_sanction(
     )
     db.add(log)
     await db.commit()
+    from app.services.grade_notify import flush_pending_grade_notifications
+
+    await flush_pending_grade_notifications(student_ids=[student.id])
     await db.refresh(log)
     return {
         "status": "ok",

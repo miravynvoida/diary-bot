@@ -21,7 +21,7 @@ from app.core.groups import scope_exists
 from app.core.seed_data import new_unique_code, normalize_fio
 from app.models.models import (
     SystemSetting, Stream, Group, User, Subject, SubjectRequirement, Lesson, Homework, Attendance, ScheduleItem,
-    Announcement, DayNotice, SubjectMaterial, Ticket, GradeAuditLog,
+    Announcement, DayNotice, SubjectMaterial, Ticket, GradeAuditLog, DisciplineCatalog, DisciplineTeacher,
 )
 
 router = APIRouter(prefix="/api/admin", tags=["Streams & Groups"])
@@ -164,8 +164,13 @@ async def create_group(
     group = Group(name=name, stream_id=stream.id)
     db.add(group)
     await db.flush()
+    await load_registry(db)
 
     copied = 0
+    if not source:
+        from app.services.structure import ensure_group_subject_copies
+
+        copied = await ensure_group_subject_copies(db, name)
     if source:
         # В том же потоке общие дисциплины уже видны группе — копируем только собственные дисциплины образца;
         # в другой поток переносим всё, что видит образец (включая общие), иначе в новой группе не будет предметов.
@@ -571,3 +576,301 @@ async def put_feature(
     await set_feature(db, payload.feature, payload.scope, payload.value)
     await db.commit()
     return {"status": "ok", "values": await _feature_row(db, payload.scope)}
+
+
+# --- Справочник дисциплин, карточка группы и шаблон потока -------------------------
+
+class CatalogIn(BaseModel):
+    name: str
+    emoji: str = "📚"
+
+
+class CatalogTeachersIn(BaseModel):
+    teacher_ids: list[int] = Field(default_factory=list, max_length=200)
+
+
+class SubjectAssignIn(BaseModel):
+    name: str
+    teacher_user_id: int | None = None
+
+
+class StreamSetupIn(BaseModel):
+    subjects: list[SubjectAssignIn] = Field(default_factory=list, max_length=100)
+
+
+class GroupSetupIn(BaseModel):
+    name: str
+    stream_id: int
+    students_text: str = ""
+    subjects: list[SubjectAssignIn] = Field(default_factory=list, max_length=100)
+    curator_id: int | None = None
+    starosta_id: int | None = None
+    starosta_name: str | None = None
+
+
+class GroupSetupUpdateIn(BaseModel):
+    students_text: str = ""
+    subjects: list[SubjectAssignIn] = Field(default_factory=list, max_length=100)
+    curator_id: int | None = None
+    starosta_id: int | None = None
+    stream_id: int | None = None
+
+
+def _student_names(text: str) -> list[str]:
+    return [n.strip() for n in (text or "").replace(";", "\n").splitlines() if n.strip()]
+
+
+@router.get("/disciplines")
+async def list_disciplines(
+    user: User = Depends(require_roles(["admin"])),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.services.structure import catalog_rows
+
+    rows = await catalog_rows(db)
+    await db.commit()
+    return {"disciplines": rows}
+
+
+@router.post("/disciplines")
+async def create_discipline(
+    payload: CatalogIn,
+    user: User = Depends(require_roles(["admin"])),
+    db: AsyncSession = Depends(get_db),
+):
+    name = " ".join((payload.name or "").split())
+    if not name or len(name) > 100:
+        raise HTTPException(status_code=400, detail="Название дисциплины: 1–100 символов")
+    existing = (await db.execute(select(DisciplineCatalog.name))).scalars().all()
+    if any((n or "").casefold() == name.casefold() for n in existing):
+        raise HTTPException(status_code=409, detail="Такая дисциплина уже есть в справочнике")
+    row = DisciplineCatalog(name=name, emoji=(payload.emoji or "📚")[:10])
+    db.add(row)
+    await db.commit()
+    return {"status": "created", "discipline": {"id": row.id, "name": row.name, "emoji": row.emoji, "teacher_ids": []}}
+
+
+@router.put("/disciplines/{discipline_id}")
+async def update_discipline(
+    discipline_id: int,
+    payload: CatalogIn,
+    user: User = Depends(require_roles(["admin"])),
+    db: AsyncSession = Depends(get_db),
+):
+    row = await db.get(DisciplineCatalog, discipline_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Дисциплина не найдена")
+    name = " ".join((payload.name or "").split())
+    if not name or len(name) > 100:
+        raise HTTPException(status_code=400, detail="Название дисциплины: 1–100 символов")
+    others = (await db.execute(select(DisciplineCatalog).where(DisciplineCatalog.id != discipline_id))).scalars().all()
+    if any((d.name or "").casefold() == name.casefold() for d in others):
+        raise HTTPException(status_code=409, detail="Такая дисциплина уже есть в справочнике")
+    old = row.name
+    row.name = name
+    row.emoji = (payload.emoji or row.emoji or "📚")[:10]
+    # имя в уже созданных копиях не переименовываем автоматически — группы живут отдельно
+    await db.commit()
+    return {"status": "ok", "discipline": {"id": row.id, "name": row.name, "emoji": row.emoji}, "previous_name": old}
+
+
+@router.delete("/disciplines/{discipline_id}")
+async def delete_discipline(
+    discipline_id: int,
+    user: User = Depends(require_roles(["admin"])),
+    db: AsyncSession = Depends(get_db),
+):
+    row = await db.get(DisciplineCatalog, discipline_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Дисциплина не найдена")
+    for link in (await db.execute(
+        select(DisciplineTeacher).where(DisciplineTeacher.discipline_id == discipline_id)
+    )).scalars().all():
+        await db.delete(link)
+    await db.delete(row)
+    await db.commit()
+    return {"status": "deleted", "id": discipline_id}
+
+
+@router.put("/disciplines/{discipline_id}/teachers")
+async def set_discipline_teachers(
+    discipline_id: int,
+    payload: CatalogTeachersIn,
+    user: User = Depends(require_roles(["admin"])),
+    db: AsyncSession = Depends(get_db),
+):
+    row = await db.get(DisciplineCatalog, discipline_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Дисциплина не найдена")
+    old = (await db.execute(
+        select(DisciplineTeacher).where(DisciplineTeacher.discipline_id == discipline_id)
+    )).scalars().all()
+    for link in old:
+        await db.delete(link)
+    await db.flush()
+    seen: set[int] = set()
+    kept: list[int] = []
+    for tid in payload.teacher_ids:
+        if tid in seen:
+            continue
+        teacher = await db.get(User, tid)
+        if not teacher:
+            continue
+        seen.add(tid)
+        db.add(DisciplineTeacher(discipline_id=discipline_id, teacher_user_id=tid))
+        kept.append(tid)
+    await db.commit()
+    return {"status": "ok", "teacher_ids": kept}
+
+
+@router.get("/streams/{stream_id}/setup")
+async def get_stream_setup(
+    stream_id: int,
+    user: User = Depends(require_roles(["admin"])),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.services.structure import stream_setup_payload
+
+    stream = await db.get(Stream, stream_id)
+    if not stream:
+        raise HTTPException(status_code=404, detail="Поток не найден")
+    return await stream_setup_payload(db, stream)
+
+
+@router.put("/streams/{stream_id}/setup")
+async def put_stream_setup(
+    stream_id: int,
+    payload: StreamSetupIn,
+    user: User = Depends(require_roles(["admin"])),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.services.structure import stream_setup_payload, sync_stream_templates_to_groups, upsert_scope_subjects
+
+    stream = await db.get(Stream, stream_id)
+    if not stream:
+        raise HTTPException(status_code=404, detail="Поток не найден")
+    previous_rows = (
+        await db.execute(select(Subject).where(Subject.group_name == stream.shared_tag))
+    ).scalars().all()
+    previous = {s.name.strip().casefold(): (s.teacher, s.teacher_user_id) for s in previous_rows}
+    await upsert_scope_subjects(db, stream.shared_tag, [s.model_dump() for s in payload.subjects])
+    copied = await sync_stream_templates_to_groups(db, stream, previous=previous)
+    await db.commit()
+    data = await stream_setup_payload(db, stream)
+    data["copied"] = copied
+    return data
+
+
+@router.get("/groups/{group_name}/setup")
+async def get_group_setup(
+    group_name: str,
+    user: User = Depends(require_roles(["admin"])),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.services.structure import group_setup_payload
+
+    group = (await db.execute(select(Group).where(Group.name == group_name))).scalar_one_or_none()
+    if not group:
+        raise HTTPException(status_code=404, detail="Группа не найдена")
+    data = await group_setup_payload(db, group)
+    await db.commit()
+    return data
+
+
+@router.post("/groups/setup")
+async def create_group_setup(
+    payload: GroupSetupIn,
+    user: User = Depends(require_roles(["admin"])),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.services.structure import (
+        add_students_to_group,
+        ensure_group_subject_copies,
+        group_setup_payload,
+        set_group_curator,
+        set_group_starosta,
+        upsert_scope_subjects,
+        prune_group_subjects,
+    )
+
+    try:
+        name = normalize_group_name(payload.name)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    stream = await db.get(Stream, payload.stream_id)
+    if not stream:
+        raise HTTPException(status_code=404, detail="Поток не найден")
+    existing_groups = (await db.execute(select(Group.name))).scalars().all()
+    if any(n.casefold() == name.casefold() for n in existing_groups):
+        raise HTTPException(status_code=409, detail="Группа с таким названием уже есть")
+
+    group = Group(name=name, stream_id=stream.id)
+    db.add(group)
+    await db.flush()
+    await load_registry(db)
+    await ensure_group_subject_copies(db, name)
+    if payload.subjects:
+        dumped = [s.model_dump() for s in payload.subjects]
+        await upsert_scope_subjects(db, name, dumped)
+        await prune_group_subjects(db, name, [s.name for s in payload.subjects])
+    students = await add_students_to_group(db, name, _student_names(payload.students_text))
+    try:
+        await set_group_curator(db, name, payload.curator_id)
+        starosta_id = payload.starosta_id
+        if not starosta_id and payload.starosta_name:
+            want = " ".join(payload.starosta_name.split()).casefold()
+            rows = (await db.execute(select(User).where(User.group_name == name))).scalars().all()
+            hit = next((u for u in rows if (u.full_name or "").strip().casefold() == want), None)
+            starosta_id = hit.id if hit else None
+        await set_group_starosta(db, name, starosta_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    await db.commit()
+    data = await group_setup_payload(db, group)
+    data["created_students"] = students
+    return data
+
+
+@router.put("/groups/{group_name}/setup")
+async def update_group_setup(
+    group_name: str,
+    payload: GroupSetupUpdateIn,
+    user: User = Depends(require_roles(["admin"])),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.services.structure import (
+        add_students_to_group,
+        ensure_group_subject_copies,
+        group_setup_payload,
+        set_group_curator,
+        set_group_starosta,
+        upsert_scope_subjects,
+        prune_group_subjects,
+    )
+
+    group = (await db.execute(select(Group).where(Group.name == group_name))).scalar_one_or_none()
+    if not group:
+        raise HTTPException(status_code=404, detail="Группа не найдена")
+    if payload.stream_id and payload.stream_id != group.stream_id:
+        stream = await db.get(Stream, payload.stream_id)
+        if not stream:
+            raise HTTPException(status_code=404, detail="Поток не найден")
+        group.stream_id = stream.id
+        await db.flush()
+        await load_registry(db)
+    await ensure_group_subject_copies(db, group.name)
+    if payload.subjects:
+        dumped = [s.model_dump() for s in payload.subjects]
+        await upsert_scope_subjects(db, group.name, dumped)
+        await prune_group_subjects(db, group.name, [s.name for s in payload.subjects])
+    students = await add_students_to_group(db, group.name, _student_names(payload.students_text))
+    try:
+        await set_group_curator(db, group.name, payload.curator_id)
+        await set_group_starosta(db, group.name, payload.starosta_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    await db.commit()
+    await load_registry(db)
+    data = await group_setup_payload(db, group)
+    data["created_students"] = students
+    return data

@@ -55,6 +55,7 @@ import { BetaHud } from './components/beta/BetaHud';
 import { StudentSideNav } from './components/student/StudentSideNav';
 import { ApprovalsSec } from './components/admin/ApprovalsSec';
 import { RolesSec } from './components/admin/RolesSec';
+import { DisciplinesSec } from './components/admin/DisciplinesSec';
 
 // Teacher Portal
 import { TeacherPortal } from './components/teacher/TeacherPortal';
@@ -89,6 +90,7 @@ const AdminSectionContent: React.FC = () => {
         {activeAdminTab === 'requirements' && <RequirementsSec />}
         {activeAdminTab === 'modes' && <ModesSec />}
         {activeAdminTab === 'structure' && <StructureSec />}
+        {activeAdminTab === 'disciplines' && <DisciplinesSec />}
         {activeAdminTab === 'stats' && <StatsSec />}
         {activeAdminTab === 'permissions' && <PermissionsSec />}
         {activeAdminTab === 'pranks' && <PranksSec />}

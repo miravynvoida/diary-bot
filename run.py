@@ -113,6 +113,18 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             print(f"⚠️ Backfill логинов: {e}")
 
+    try:
+        from app.services.lesson_types import canonicalize_journal_lesson_types
+        async with AsyncSessionLocal() as session:
+            stats = await canonicalize_journal_lesson_types(session)
+            if stats["renamed"] or stats["merged"]:
+                print(
+                    f"✅ Типы журнала приведены к Практика/Лекция/Лабораторная: "
+                    f"переименовано {stats['renamed']}, склеено {stats['merged']}"
+                )
+    except Exception as e:
+        print(f"⚠️ Нормализация типов журнала: {e}")
+
     # Реестр потоков и групп (изоляция данных): даже если сидинг упал, группы нужно подгрузить из БД
     async with AsyncSessionLocal() as session:
         try:

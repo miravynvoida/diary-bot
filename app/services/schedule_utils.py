@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import MSK, FIRST_WEEK_START, PAIR_SLOTS, WEEKDAYS_RU
 from app.core.groups import scope_names
 from app.models.models import ScheduleItem, SystemSetting
+from app.services.lesson_types import normalize_journal_lesson_type
 
 try:
     from zoneinfo import ZoneInfo
@@ -231,7 +232,7 @@ async def _schedule_dates_for_subject(
                 d = monday1 + timedelta(days=7 * (it.week_num - 1) + WEEKDAYS_RU.index(it.day))
         except (ValueError, TypeError):
             continue
-        lt = (it.lesson_type or "Практика").strip() or "Практика"
+        lt = normalize_journal_lesson_type(it.lesson_type)
         key = (d, lt)
         if key in seen:
             continue

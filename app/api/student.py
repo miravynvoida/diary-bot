@@ -18,6 +18,7 @@ from app.core.beta import is_tester as is_beta_tester
 from app.core.identity import build_client_info, is_owner
 from app.core.features import features_for, vip_access
 from app.services.usage import record_visit
+from app.services.lesson_types import normalize_journal_lesson_type
 from app.models.models import User, Subject, Lesson, Grade, SystemSetting, SubjectRequirement, Prank
 from app.api.expulsion import active_for_user, serialize_notice
 
@@ -473,7 +474,7 @@ async def get_student_overview(
             subj_lessons.append({
                 "lesson_id": l.id,
                 "date": l.date_str,
-                "type": l.lesson_type,
+                "type": normalize_journal_lesson_type(l.lesson_type),
                 "topic": l.topic,
                 "value": val,
                 "comment": comment

@@ -31,6 +31,7 @@ import {
   lessonDateToDate,
   normalizeLessonDate,
 } from '../../utils/calendar';
+import { normalizeJournalLessonType } from '../../utils/lessonTypes';
 import { downloadJournalXlsx, exportJournalXlsxToBot, syncJournalFromSchedule } from '../../api';
 import { ApiError } from '../../api/client';
 
@@ -625,7 +626,7 @@ export const JournalSec: React.FC<JournalSecProps> = ({
     setEditingLesson(lesson);
     setLessonDateInput(lesson.date);
     setLessonDatePickerOpen(false);
-    setLessonTypeInput(lesson.type);
+    setLessonTypeInput(normalizeJournalLessonType(lesson.type));
     setLessonTopicInput(lesson.topic);
     setIsLessonModalOpen(true);
   };

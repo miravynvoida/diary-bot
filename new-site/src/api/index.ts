@@ -4,6 +4,7 @@
  */
 import { apiFetch, apiFetchBlob, apiUploadForm } from './client';
 import { getPlatformBridge } from '../utils/platformBridge';
+import { normalizeJournalLessonType } from '../utils/lessonTypes';
 import {
   Announcement,
   AttendanceStatus,
@@ -386,7 +387,7 @@ export async function fetchOverview(
         subjectId: subj.subject_id,
         groupName: group,
         date: l.date,
-        type: (l.type || 'Практика') as LessonType,
+        type: normalizeJournalLessonType(l.type),
         topic: l.topic,
       });
       if (l.value) {
@@ -422,7 +423,7 @@ export async function fetchJournal(subjectId: number, group: GroupName): Promise
     subjectId,
     groupName: group,
     date: l.date,
-    type: (l.type || 'Практика') as LessonType,
+    type: normalizeJournalLessonType(l.type),
     topic: l.topic,
   }));
   const grades: GradeItem[] = Object.entries(raw.matrix).map(([key, cell]) => {

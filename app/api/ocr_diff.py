@@ -28,6 +28,7 @@ from app.core.security import require_roles, resolve_scope, require_subject_in_s
 from app.core.groups import group_exists, scope_names
 from app.models.models import User, Lesson, Grade, GradeAuditLog
 from app.services.schedule_utils import now as su_now
+from app.services.lesson_types import find_journal_lesson, normalize_journal_lesson_type
 
 try:  # Pillow необязателен: без него фото уходит как есть
     from PIL import Image, ImageOps, ImageFilter  # type: ignore
@@ -594,15 +595,16 @@ async def commit_ocr_grades(
 
     # Колонки-занятия: берём существующие (в т.ч. общие для потока), недостающие создаём в группе
     # Колонка = дата + тип (Лекция/Практика в один день — разные столбцы)
-    lesson_type = (payload.lesson_type or "Практика").strip() or "Практика"
+    lesson_type = normalize_journal_lesson_type(payload.lesson_type)
     lesson_map: dict[str, int] = {}
     for date_str in sorted({nd for _, nd, _ in items}):
-        lesson = (await db.execute(select(Lesson).where(
-            Lesson.subject_id == subject.id,
-            Lesson.date_str == date_str,
-            Lesson.lesson_type == lesson_type,
-            Lesson.group_name.in_(scope),
-        ))).scalars().first()
+        lesson = await find_journal_lesson(
+            db,
+            subject_id=subject.id,
+            date_str=date_str,
+            lesson_type=lesson_type,
+            group_names=scope,
+        )
         if not lesson:
             lesson = Lesson(
                 subject_id=subject.id, group_name=target_group, date_str=date_str,

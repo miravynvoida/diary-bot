@@ -13,6 +13,7 @@ from app.core.config import ADMIN_IDS
 from app.core.seed_data import normalize_fio
 from app.models.models import User, Lesson, Grade, GradeAuditLog, Subject
 from app.services.schedule_utils import now as su_now
+from app.services.lesson_types import find_journal_lesson, normalize_journal_lesson_type
 router = APIRouter(prefix="/api", tags=["Journal"])
 
 _MAX_JSON_GRADES = 3000
@@ -81,18 +82,16 @@ async def create_lesson(
     if not await _teacher_owns_subject(db, user, payload.subject_id):
         raise HTTPException(status_code=403, detail="Не ваш предмет")
 
+    lesson_type = normalize_journal_lesson_type(payload.lesson_type)
     # Защита от двойного клика: та же дата + тип + предмет + группа → вернуть существующую
-    existing = (
-        await db.execute(
-            select(Lesson).where(
-                Lesson.subject_id == payload.subject_id,
-                Lesson.group_name == target_group,
-                Lesson.date_str == payload.date_str,
-                Lesson.lesson_type == payload.lesson_type,
-                Lesson.pair_no == payload.pair_no,
-            )
-        )
-    ).scalar_one_or_none()
+    existing = await find_journal_lesson(
+        db,
+        subject_id=payload.subject_id,
+        date_str=payload.date_str,
+        lesson_type=lesson_type,
+        group_names=[target_group],
+        pair_no=payload.pair_no,
+    )
     if existing:
         return {"status": "exists", "id": existing.id}
 
@@ -101,7 +100,7 @@ async def create_lesson(
         group_name=target_group,
         date_str=payload.date_str,
         pair_no=payload.pair_no,
-        lesson_type=payload.lesson_type,
+        lesson_type=lesson_type,
         topic=payload.topic,
         start_time=payload.start_time,
         end_time=payload.end_time,
@@ -139,7 +138,7 @@ async def update_lesson(
 
     lesson.subject_id = payload.subject_id
     lesson.date_str = payload.date_str
-    lesson.lesson_type = payload.lesson_type
+    lesson.lesson_type = normalize_journal_lesson_type(payload.lesson_type)
     lesson.topic = payload.topic
     # Остальные поля меняем только если клиент их явно прислал (иначе затёрли бы дефолтами)
     sent = payload.model_fields_set
@@ -208,7 +207,7 @@ async def plan_lesson_topics(
         if lesson:
             lesson.topic = topic
             if item.lesson_type:
-                lesson.lesson_type = item.lesson_type
+                lesson.lesson_type = normalize_journal_lesson_type(item.lesson_type)
             updated.append(lesson.id)
         else:
             lesson = Lesson(
@@ -216,7 +215,7 @@ async def plan_lesson_topics(
                 group_name=target_group,
                 date_str=item.date_str,
                 pair_no=item.pair_no,
-                lesson_type=item.lesson_type or "Практика",
+                lesson_type=normalize_journal_lesson_type(item.lesson_type),
                 topic=topic,
                 start_time=item.start_time,
                 end_time=item.end_time,
@@ -306,7 +305,7 @@ async def get_journal(
 
     return {
         "group_name": target_group,
-        "lessons": [{"id": l.id, "date": l.date_str, "type": l.lesson_type, "topic": l.topic} for l in lessons],
+        "lessons": [{"id": l.id, "date": l.date_str, "type": normalize_journal_lesson_type(l.lesson_type), "topic": l.topic} for l in lessons],
         "students": [{"id": s.id, "name": s.full_name, "is_vip": s.is_vip} for s in students],
         "matrix": matrix,
         "grades_hidden": hide_grades,
@@ -763,15 +762,16 @@ async def _apply_json_grades(
 
     now_msk = su_now().strftime("%d.%m.%Y %H:%M:%S")
     scope = scope_names(target_group)
-    lt = (lesson_type or "Практика").strip() or "Практика"
+    lt = normalize_journal_lesson_type(lesson_type)
     lesson_map: dict[str, int] = {}
     for date_str in sorted({nd for _, nd, _ in items}):
-        lesson = (await db.execute(select(Lesson).where(
-            Lesson.subject_id == subject.id,
-            Lesson.date_str == date_str,
-            Lesson.lesson_type == lt,
-            Lesson.group_name.in_(scope),
-        ))).scalars().first()
+        lesson = await find_journal_lesson(
+            db,
+            subject_id=subject.id,
+            date_str=date_str,
+            lesson_type=lt,
+            group_names=scope,
+        )
         if not lesson:
             lesson = Lesson(
                 subject_id=subject.id, group_name=target_group, date_str=date_str,
@@ -924,13 +924,14 @@ async def sync_journal_columns_from_schedule(
     skipped = 0
     for item in past:
         date_str = item["date_str"]
-        lt = (item.get("lesson_type") or "Практика").strip() or "Практика"
-        exists = (await db.execute(select(Lesson).where(
-            Lesson.subject_id == subject.id,
-            Lesson.date_str == date_str,
-            Lesson.lesson_type == lt,
-            Lesson.group_name.in_(scope),
-        ))).scalars().first()
+        lt = normalize_journal_lesson_type(item.get("lesson_type"))
+        exists = await find_journal_lesson(
+            db,
+            subject_id=subject.id,
+            date_str=date_str,
+            lesson_type=lt,
+            group_names=scope,
+        )
         if exists:
             skipped += 1
             continue
@@ -1022,7 +1023,7 @@ async def _build_journal_xlsx_payload(
         subject_name=subject.name,
         group_name=target_group,
         lessons=[
-            {"id": l.id, "date": l.date_str, "type": l.lesson_type}
+            {"id": l.id, "date": l.date_str, "type": normalize_journal_lesson_type(l.lesson_type)}
             for l in lessons
         ],
         students=[{"id": s.id, "name": s.full_name} for s in students],

@@ -473,6 +473,9 @@ export const ScheduleSec: React.FC = () => {
                             {pair.replacementNote || 'Замена'}
                           </span>
                         )}
+                        {pair.status !== 'replaced' && pair.replacementNote && (
+                          <span className="text-[11px] text-warn">{pair.replacementNote}</span>
+                        )}
                         <Edit3 size={12} className="text-ink-7" />
                       </div>
                     </button>

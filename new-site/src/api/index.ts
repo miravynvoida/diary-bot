@@ -2974,6 +2974,7 @@ export interface UmoGroupPreview {
     start_time?: string;
     end_time?: string;
     week_num?: number;
+    replacement_note?: string;
   }>;
   warnings: string[];
 }

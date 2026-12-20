@@ -18,10 +18,14 @@ _DATE_DAY_RE = re.compile(
     re.I | re.M,
 )
 _TIME_RE = re.compile(r"(\d{1,2})[.:](\d{2})\s*[-–—]\s*(\d{1,2})[.:](\d{2})")
+# «пр.Литература» / «лек. Математика»; не фамилии вроде «Пронина А.В.»
 _LESSON_RE = re.compile(
-    r"^\s*(лек\.?|пр\.?|лаб\.?|сем\.?)\s*(.+?)\s*$",
+    r"^\s*(лек|пр|лаб|сем)(?:\.\s*|\s+)(.+?)\s*$",
     re.I,
 )
+# В сетке СПО «ИТО» — итоговая контрольная, не ФИО преподавателя.
+_ITO_RE = re.compile(r"^И\.?\s*Т\.?\s*О\.?$", re.I)
+ITO_NOTE = "ИТО"
 _DAY_MAP = {
     "ПН": "ПН", "ВТ": "ВТ", "СР": "СР", "ЧТ": "ЧТ", "ПТ": "ПТ", "СБ": "СБ", "ВС": "ВС",
     "ПО": "ПН", "MON": "ПН", "TUE": "ВТ", "WED": "СР", "THU": "ЧТ", "FRI": "ПТ", "SAT": "СБ",
@@ -107,6 +111,26 @@ def _parse_lesson_cell(raw: str) -> tuple[str, str]:
     return "пр.", s
 
 
+def _is_ito_mark(raw: str) -> bool:
+    s = " ".join((raw or "").replace("\xa0", " ").split()).strip(" .")
+    if not s:
+        return False
+    compact = s.replace(" ", "").replace(".", "")
+    return compact.upper() == "ИТО" or bool(_ITO_RE.match(s))
+
+
+def _apply_teacher(pairs: list[dict], teacher: str) -> None:
+    for p in pairs:
+        p["teacher"] = teacher
+
+
+def _apply_note(pairs: list[dict], note: str) -> None:
+    for p in pairs:
+        prev = (p.get("replacement_note") or "").strip()
+        if note and note not in prev:
+            p["replacement_note"] = f"{prev}; {note}".strip("; ") if prev else note
+
+
 def _cell_str(v: Any) -> str:
     if v is None:
         return ""
@@ -190,7 +214,7 @@ def _parse_sheet(sheet_name: str, rows: list[list[Any]], year: int) -> UmoGroupR
 
     cur_date: date | None = None
     cur_day: str = ""
-    pending_teacher_for: dict | None = None
+    pending_pairs: list[dict] = []
     pairs: list[dict] = []
 
     for row in rows:
@@ -198,12 +222,14 @@ def _parse_sheet(sheet_name: str, rows: list[list[Any]], year: int) -> UmoGroupR
         cells = [_cell_str(c) for c in (row + [None, None, None, None])[:4]]
         c0, c1, c2, c3 = cells[0], cells[1], cells[2], cells[3]
 
-        # teacher-only row (ФИО на следующей строке после пары)
-        if pending_teacher_for is not None and c2 and not c1 and not _TIME_RE.search(c1 or ""):
-            # не дата и не время — считаем преподавателем
+        # teacher / ИТО на следующей строке после пары
+        if pending_pairs and c2 and not c1 and not _TIME_RE.search(c1 or ""):
+            # не дата и не время
             if not _DATE_DAY_RE.match(c0.replace("\n", " ") if c0 else "") and not _LESSON_RE.match(c2):
-                pending_teacher_for["teacher"] = c2
-                pending_teacher_for = None
+                if _is_ito_mark(c2):
+                    _apply_note(pending_pairs, ITO_NOTE)
+                else:
+                    _apply_teacher(pending_pairs, c2)
                 continue
 
         date_blob = c0.replace("\r\n", "\n") if c0 else ""
@@ -234,10 +260,12 @@ def _parse_sheet(sheet_name: str, rows: list[list[Any]], year: int) -> UmoGroupR
 
         tm = _TIME_RE.search(c1 or "")
         if not tm or not cur_date:
-            # возможно только ФИО
-            if pending_teacher_for is not None and c2 and not tm:
-                pending_teacher_for["teacher"] = c2
-                pending_teacher_for = None
+            # возможно только ФИО или метка ИТО
+            if pending_pairs and c2 and not tm:
+                if _is_ito_mark(c2):
+                    _apply_note(pending_pairs, ITO_NOTE)
+                elif not _LESSON_RE.match(c2):
+                    _apply_teacher(pending_pairs, c2)
             continue
 
         start = _hm(int(tm.group(1)), int(tm.group(2)))
@@ -249,7 +277,7 @@ def _parse_sheet(sheet_name: str, rows: list[list[Any]], year: int) -> UmoGroupR
             continue
         room = c3 or ""
         pair_nums = _pair_from_slot(start, end)
-        last_pair = None
+        created: list[dict] = []
         for pn in pair_nums:
             slot_a, slot_b = PAIR_SLOTS.get(pn, (start, end))
             row_p = {
@@ -263,10 +291,11 @@ def _parse_sheet(sheet_name: str, rows: list[list[Any]], year: int) -> UmoGroupR
                 "teacher": "",
                 "room": room,
                 "week_num": week_num,
+                "replacement_note": "",
             }
             pairs.append(row_p)
-            last_pair = row_p
-        pending_teacher_for = last_pair
+            created.append(row_p)
+        pending_pairs = created
 
     # soft conflicts within group
     conflict_pairs = [
@@ -398,6 +427,7 @@ async def apply_umo_import(
                 teacher=(p.get("teacher") or "")[:100],
                 room=(p.get("room") or "")[:30],
                 status="normal",
+                replacement_note=((p.get("replacement_note") or "").strip()[:255] or None),
             ))
             created += 1
         results.append({"group": group, "created": created, "deleted": deleted})

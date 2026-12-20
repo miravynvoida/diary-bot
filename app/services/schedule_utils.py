@@ -361,6 +361,8 @@ def lesson_block_html(ls: dict, status: str | None = None) -> str:
         line += "\n❌ <i>Пара отменена</i>"
     elif ls.get("status") == "replaced" and ls.get("replacement_note"):
         line += f"\n⚠️ <i>{esc(ls['replacement_note'])}</i>"
+    elif ls.get("replacement_note"):
+        line += f"\n📝 <i>{esc(ls['replacement_note'])}</i>"
     return line
 
 

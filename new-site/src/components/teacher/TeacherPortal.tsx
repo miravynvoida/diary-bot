@@ -518,6 +518,9 @@ export const TeacherPortal: React.FC = () => {
                                       <span>{note || 'Замена'}</span>
                                     </div>
                                   )}
+                                  {status !== 'replaced' && note && (
+                                    <div className="mt-1 text-[11px] text-warn">{note}</div>
+                                  )}
                                 </div>
                               </div>
                             );

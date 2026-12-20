@@ -293,6 +293,10 @@ export const ScheduleView: React.FC = () => {
                     </div>
                   )}
 
+                  {!isReplaced && p.replacementNote && (
+                    <div className="mt-1.5 text-xs text-warn">{p.replacementNote}</div>
+                  )}
+
                   {isCanceled && (
                     <div className="mt-1.5 text-xs text-rose-300 flex items-center gap-1.5">
                       <AlertCircle size={12} />

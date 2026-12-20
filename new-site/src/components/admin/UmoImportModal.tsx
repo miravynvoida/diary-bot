@@ -144,6 +144,7 @@ export const UmoImportModal: React.FC<Props> = ({ isOpen, onClose, onImported })
                       {p.date_iso} · {p.pair_number}п · {p.subject_name}
                       {p.room ? ` · ${p.room}` : ''}
                       {p.teacher ? ` · ${p.teacher}` : ''}
+                      {p.replacement_note ? ` · ${p.replacement_note}` : ''}
                     </div>
                   ))}
                   {g.pairs.length > 6 && (

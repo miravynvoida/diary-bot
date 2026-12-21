@@ -361,7 +361,7 @@ async def save_grades_bulk(
     db: AsyncSession = Depends(get_db)
 ):
     _deny_starosta_journal_write(user)
-    now_msk = su_now().strftime("%d.%m.%Y %H:%M:%S")
+    now_msk = su_now().strftime("%d.%m.%y %H:%M:%S")
 
     for item in payload.grades:
         student = (await db.execute(select(User).where(User.id == item.student_id))).scalar_one_or_none()
@@ -478,7 +478,7 @@ async def urgent_update_grade(
         select(Grade).where(Grade.student_id == data.student_id, Grade.lesson_id == data.lesson_id)
     )).scalar_one_or_none()
 
-    now_msk = su_now().strftime("%d.%m.%Y %H:%M:%S")
+    now_msk = su_now().strftime("%d.%m.%y %H:%M:%S")
     old_val = grade.value if grade else "Пусто"
 
     if grade:
@@ -760,7 +760,7 @@ async def _apply_json_grades(
             "group_name": target_group,
         }
 
-    now_msk = su_now().strftime("%d.%m.%Y %H:%M:%S")
+    now_msk = su_now().strftime("%d.%m.%y %H:%M:%S")
     scope = scope_names(target_group)
     lt = normalize_journal_lesson_type(lesson_type)
     lesson_map: dict[str, int] = {}

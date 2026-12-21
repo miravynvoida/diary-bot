@@ -261,7 +261,7 @@ async def cb_hw_archive(call: types.CallbackQuery):
         hw = await session.get(Homework, hw_id)
         if hw:
             hw.archived = True
-            hw.archived_at = su.now().strftime("%d.%m.%Y %H:%M")
+            hw.archived_at = su.now().strftime("%d.%m.%y %H:%M")
             await session.commit()
     await call.answer("В архиве")
     await cb_hw_item(call)
@@ -652,7 +652,7 @@ async def cb_publish(call: types.CallbackQuery, state: FSMContext, user: User | 
             due_pair=data.get("due_pair"),
             explanation=data.get("expl"),
             files=json.dumps(data.get("files", []), ensure_ascii=False),
-            published_at=su.now().strftime("%d.%m.%Y %H:%M"),
+            published_at=su.now().strftime("%d.%m.%y %H:%M"),
             created_by=user.tg_id if user else None,
         )
         session.add(hw)

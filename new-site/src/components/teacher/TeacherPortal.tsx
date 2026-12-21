@@ -33,6 +33,7 @@ import {
   countSick,
 } from '../../utils/gradeCalculations';
 import { campusApi, type CampusPair, type GroupWeekResult } from '../../api/campus';
+import { formatDateRu } from '../../utils/calendar';
 import { ApiError } from '../../api/client';
 import { TOUR_NAV_EVENT } from '../../utils/tourNav';
 
@@ -434,7 +435,7 @@ export const TeacherPortal: React.FC = () => {
                     ? `Все группы · ${weekData.groups.join(', ')}`
                     : 'Все ваши группы'
                   : activeGroup}
-                {weekData ? ` · ${weekData.monday} — ${weekData.sunday}` : ''}
+                {weekData ? ` · ${formatDateRu(weekData.monday)} — ${formatDateRu(weekData.sunday)}` : ''}
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">

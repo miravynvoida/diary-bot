@@ -6,7 +6,7 @@ import { Modal } from '../common/Modal';
 import { ModuleMaintenanceNotice } from '../common/ModuleMaintenanceNotice';
 import { Calendar, RotateCw, AlertCircle, EyeOff, Search } from 'lucide-react';
 import { UpcomingLessonsModal } from '../common/UpcomingLessonsModal';
-import { dayIndex, getWeekRangeText, getWeekStart, weekOfDate } from '../../utils/calendar';
+import { dayIndex, formatDateRu, getWeekRangeText, getWeekStart, weekOfDate } from '../../utils/calendar';
 import { isModuleMaintenanceActive } from '../../utils/portalHelpers';
 
 const DAYS_META: {
@@ -78,7 +78,7 @@ export const ScheduleView: React.FC = () => {
       ...meta,
       date: dayDate,
       dayNum: dayDate.getDate(),
-      fullDateStr: `${String(dayDate.getDate()).padStart(2, '0')}.${String(dayDate.getMonth() + 1).padStart(2, '0')}`,
+      fullDateStr: formatDateRu(dayDate),
       hasPairs: dayPairs.length > 0,
       pairsCount: dayPairs.length,
     };
@@ -230,7 +230,7 @@ export const ScheduleView: React.FC = () => {
       {/* Active Day Title */}
       <div className="flex justify-between items-center px-1 pt-1">
         <span className="text-xs font-semibold text-ink">
-          {activeDayObj.name} · {activeDayObj.fullDateStr}.{selectedDate.getFullYear()}
+          {activeDayObj.name} · {activeDayObj.fullDateStr}
         </span>
         <span className="text-xs text-ink-6">
           {activeDayPairs.length > 0 ? `${activeDayPairs.length} пар` : 'Выходной'}

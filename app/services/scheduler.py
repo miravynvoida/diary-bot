@@ -28,7 +28,7 @@ _TG_DOC_MAX = 48 * 1024 * 1024
 async def _remember_backup_ok() -> None:
     from app.core.settings_cache import invalidate_settings_cache
 
-    stamp = su.now().strftime("%d.%m.%Y %H:%M")
+    stamp = su.now().strftime("%d.%m.%y %H:%M")
     try:
         async with AsyncSessionLocal() as session:
             row = (

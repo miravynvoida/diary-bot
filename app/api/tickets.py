@@ -99,7 +99,7 @@ def _fmt(dt: datetime | None) -> str:
     if not dt:
         return ""
     from datetime import timezone
-    return dt.replace(tzinfo=timezone.utc).astimezone(MSK).strftime("%d.%m в %H:%M")
+    return dt.replace(tzinfo=timezone.utc).astimezone(MSK).strftime("%d.%m.%y в %H:%M")
 
 
 def _files_list(raw: str | None) -> list[dict]:

@@ -1,5 +1,6 @@
-import React, { useMemo } from 'react';
-import { SiteSelect } from './SiteSelect';
+import React from 'react';
+import { formatDateRu } from '../../utils/calendar';
+import { SiteDateField } from './SiteDateField';
 import { SiteTimePicker, normalizeHm } from './SiteTimePicker';
 
 /** Храним окончание техработ как `YYYY-MM-DDTHH:MM` (МСК, без TZ в строке). */
@@ -37,15 +38,11 @@ export function maintUntilDate(raw: string | null | undefined): Date | null {
 export function formatMaintUntilLabel(raw: string | null | undefined): string {
   const p = parseMaintUntil(raw);
   if (!p) return (raw || '').trim() || 'не указано';
-  const [y, m, d] = p.date.split('-').map(Number);
-  const dt = new Date(y, m - 1, d);
-  const day = dt.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', weekday: 'short' });
-  return `${day}, ${p.time} МСК`;
+  return `${formatDateRu(p.date)}, ${p.time} МСК`;
 }
 
-function addDaysIso(base: Date, days: number): string {
-  const d = new Date(base);
-  d.setDate(d.getDate() + days);
+function todayIso(): string {
+  const d = new Date();
   const y = d.getFullYear();
   const mo = String(d.getMonth() + 1).padStart(2, '0');
   const da = String(d.getDate()).padStart(2, '0');
@@ -55,8 +52,6 @@ function addDaysIso(base: Date, days: number): string {
 type Props = {
   value: string;
   onChange: (isoLocal: string) => void;
-  /** Сколько дней вперёд в списке. */
-  daysAhead?: number;
   className?: string;
   disabled?: boolean;
 };
@@ -65,50 +60,22 @@ type Props = {
 export const SiteDateTimePicker: React.FC<Props> = ({
   value,
   onChange,
-  daysAhead = 14,
   className = '',
   disabled = false,
 }) => {
   const parsed = parseMaintUntil(value);
-  const today = useMemo(() => new Date(), []);
-  const date = parsed?.date || addDaysIso(today, 0);
+  const date = parsed?.date || todayIso();
   const time = parsed?.time || '18:00';
-
-  const dateOpts = useMemo(() => {
-    const opts: { value: string; label: string }[] = [];
-    for (let i = 0; i <= daysAhead; i++) {
-      const iso = addDaysIso(today, i);
-      const [y, m, d] = iso.split('-').map(Number);
-      const dt = new Date(y, m - 1, d);
-      const label =
-        i === 0
-          ? `Сегодня, ${dt.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })}`
-          : i === 1
-            ? `Завтра, ${dt.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })}`
-            : dt.toLocaleDateString('ru-RU', { weekday: 'short', day: 'numeric', month: 'short' });
-      opts.push({ value: iso, label });
-    }
-    if (!opts.some((o) => o.value === date)) {
-      const [y, m, d] = date.split('-').map(Number);
-      const dt = new Date(y, m - 1, d);
-      opts.unshift({
-        value: date,
-        label: dt.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' }),
-      });
-    }
-    return opts;
-  }, [today, daysAhead, date]);
 
   const emit = (d: string, t: string) => onChange(toMaintUntilIso(d, t));
 
   return (
     <div className={`flex flex-wrap items-center gap-2 ${className}`}>
-      <SiteSelect
+      <SiteDateField
         value={date}
-        options={dateOpts}
-        onChange={(d) => emit(d, time)}
+        onChange={(d) => emit(d || date, time)}
         disabled={disabled}
-        buttonClassName="!py-2.5 min-w-[11rem]"
+        className="min-w-[9rem] flex-1"
       />
       <SiteTimePicker
         value={time}

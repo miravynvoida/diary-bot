@@ -608,7 +608,7 @@ export const OcrSec: React.FC = () => {
                     {jsonPreview.diffs.slice(0, 200).map((d) => (
                       <tr key={`${d.studentId}_${d.date}_${d.value}`} className="border-t border-ov/[0.06]">
                         <td className="p-2 text-ink">{d.studentName}</td>
-                        <td className="p-2 font-mono text-ink-3">{d.date}</td>
+                        <td className="p-2 font-mono text-ink-3">{formatLessonDate(d.date)}</td>
                         <td className="p-2 font-mono font-semibold text-ink">{d.value}</td>
                       </tr>
                     ))}

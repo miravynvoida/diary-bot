@@ -2,6 +2,7 @@ import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import { useJournal } from '../../context/JournalContext';
 import { betaApi, type BetaState } from '../../api/beta';
 import { getBetaHudOn, subscribeBetaHud } from '../../utils/betaHud';
+import { formatDateTimeRu } from '../../utils/calendar';
 
 const BLACK_BAR: React.CSSProperties = {
   background: 'rgba(0,0,0,0.92)',
@@ -46,7 +47,7 @@ export const BetaHud: React.FC = () => {
   const versionLabel = st?.version_label || (st ? `V${st.version} · ${st.build}` : 'V…');
 
   const bits = [
-    st ? `⏱ ${st.clock.now}` : '⏱ …',
+    st ? `⏱ ${formatDateTimeRu(st.clock.now_iso || st.clock.now)}` : '⏱ …',
     st?.clock.shifted ? `Δ${st.clock.offset_minutes}м` : null,
     st ? `нед.${st.study_week}` : null,
     `grp ${activeGroup}`,

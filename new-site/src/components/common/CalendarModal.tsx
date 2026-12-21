@@ -7,6 +7,8 @@ interface CalendarModalProps {
   onClose: () => void;
   selectedDate: Date;
   onSelectDate: (d: Date) => void;
+  title?: string;
+  minDate?: Date;
 }
 
 export const CalendarModal: React.FC<CalendarModalProps> = ({
@@ -14,6 +16,8 @@ export const CalendarModal: React.FC<CalendarModalProps> = ({
   onClose,
   selectedDate,
   onSelectDate,
+  title = 'Календарь',
+  minDate,
 }) => {
   const [picked, setPicked] = useState(selectedDate);
 
@@ -22,10 +26,11 @@ export const CalendarModal: React.FC<CalendarModalProps> = ({
   }, [isOpen, selectedDate]);
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Календарь занятий" maxWidth="sm">
+    <Modal isOpen={isOpen} onClose={onClose} title={title} maxWidth="sm">
       <div className="space-y-4">
         <CalendarPicker
           selectedDate={picked}
+          minDate={minDate}
           onSelectDate={(d) => {
             setPicked(d);
             onSelectDate(d);

@@ -3,6 +3,8 @@ import { NotebookPen, Trash2, Paperclip } from 'lucide-react';
 import { sharedTagFor, fetchNotes, createNoteApi, deleteNoteApi, uploadNoteFileApi } from '../../api';
 import { useJournal } from '../../context/JournalContext';
 import type { LectureNoteItem } from '../../types';
+import { SiteDateField } from '../common/SiteDateField';
+import { formatDateRu } from '../../utils/calendar';
 
 export const NotesSec: React.FC = () => {
   const { subjects, activeGroup, showToast, haptic } = useJournal();
@@ -131,12 +133,7 @@ export const NotesSec: React.FC = () => {
           placeholder="Название"
           className="w-full p-2.5 rounded-xl input-calm text-xs"
         />
-        <input
-          type="date"
-          value={dateIso}
-          onChange={(e) => setDateIso(e.target.value)}
-          className="w-full p-2.5 rounded-xl input-calm text-xs"
-        />
+        <SiteDateField value={dateIso} onChange={setDateIso} allowClear placeholder="Дата пары" />
         <textarea
           value={body}
           onChange={(e) => setBody(e.target.value)}
@@ -201,7 +198,7 @@ export const NotesSec: React.FC = () => {
               </div>
               <div className="text-[11px] text-ink-6 mt-0.5">
                 {n.subjectName || '—'}
-                {n.dateIso ? ` · ${n.dateIso}` : ''}
+                {n.dateIso ? ` · ${formatDateRu(n.dateIso)}` : ''}
                 {n.files?.length ? ` · ${n.files.length} файл.` : ''}
               </div>
             </div>

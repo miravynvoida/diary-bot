@@ -1,6 +1,7 @@
 import React from 'react';
 import { useJournal } from '../../context/JournalContext';
 import { Modal } from '../common/Modal';
+import { formatDateTimeRu } from '../../utils/calendar';
 
 interface NewsArchiveModalProps {
   isOpen: boolean;
@@ -26,7 +27,7 @@ export const NewsArchiveModal: React.FC<NewsArchiveModalProps> = ({ isOpen, onCl
           groupNews.map((a) => (
             <div key={a.id} className="py-3.5 first:pt-0 last:pb-0 space-y-1">
               <div className="flex items-center gap-2 text-[11px] text-ink-6 font-mono tabular-nums">
-                <span>{a.date}</span>
+                <span>{formatDateTimeRu(a.date)}</span>
                 {a.isPinned && (
                   <>
                     <span aria-hidden="true">·</span>

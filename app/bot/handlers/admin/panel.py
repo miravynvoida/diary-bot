@@ -61,7 +61,7 @@ async def cb_status(call: types.CallbackQuery):
         f"💾 Последний бэкап: <b>{su.esc(str(backup_txt))}</b>\n"
         f"🔔 Оценок без уведомления: <b>{pending_grades}</b>\n"
         f"🤖 Telegram polling: <b>{poll_txt}</b>\n"
-        f"⏰ Время МСК: <code>{su.now().strftime('%d.%m %H:%M:%S')}</code>"
+        f"⏰ Время МСК: <code>{su.now().strftime('%d.%m.%y %H:%M:%S')}</code>"
     )
     await call.answer()
 
@@ -204,7 +204,7 @@ async def cb_notice_menu(call: types.CallbackQuery, user: User | None = None):
     ]
     for ntc in existing_today + existing_tom:
         rows.append([types.InlineKeyboardButton(
-            text=f"🗑 Удалить «{ntc.text[:24]}» ({ntc.date_iso})", callback_data=f"adm:notice:del:{ntc.id}",
+            text=f"🗑 Удалить «{ntc.text[:24]}» ({su.fmt_dmy(ntc.date_iso)})", callback_data=f"adm:notice:del:{ntc.id}",
         )])
     rows.append([types.InlineKeyboardButton(text="◀ Панель", callback_data="adm")])
     await call.message.answer(

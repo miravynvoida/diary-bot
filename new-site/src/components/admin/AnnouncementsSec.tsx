@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useJournal } from '../../context/JournalContext';
 import { SiteSelect } from '../common/SiteSelect';
 import { Trash2, Edit3 } from 'lucide-react';
+import { formatDateTimeRu } from '../../utils/calendar';
 
 type AudienceMode = 'group' | 'stream' | 'global';
 
@@ -210,7 +211,7 @@ export const AnnouncementsSec: React.FC = () => {
               <div key={a.id} className="p-4 flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="text-[11px] text-ink-6 font-mono">
-                    {a.date}
+                    {formatDateTimeRu(a.date)}
                     {a.groupName === 'all' || a.groupName.startsWith('all:')
                       ? ' · весь поток'
                       : ` · ${a.groupName}`}

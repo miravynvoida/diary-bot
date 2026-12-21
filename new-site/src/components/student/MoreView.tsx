@@ -18,6 +18,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { ApiError } from '../../api/client';
+import { formatDateTimeRu } from '../../utils/calendar';
 import { issueLinkCode } from '../../api/auth';
 import { calculateGPA } from '../../utils/gradeCalculations';
 import {
@@ -460,7 +461,7 @@ export const MoreView: React.FC<MoreViewProps> = ({ onOpenNewsArchive }) => {
                       ? ` · ${activeTicket.teacherNames.join(', ')}`
                       : ''}
                     {' · '}
-                    {activeTicket.createdAt}
+                    {formatDateTimeRu(activeTicket.createdAt)}
                   </div>
                   <div className="font-semibold text-xs text-ink mt-0.5">
                     {activeTicket.subject}
@@ -491,7 +492,7 @@ export const MoreView: React.FC<MoreViewProps> = ({ onOpenNewsArchive }) => {
                               ? ' · Ответ'
                               : ''}
                           </span>
-                          <span className="text-ink-6 font-mono">{r.createdAt}</span>
+                          <span className="text-ink-6 font-mono">{formatDateTimeRu(r.createdAt)}</span>
                         </div>
                         <p className="text-ink-2 leading-relaxed whitespace-pre-wrap">
                           {r.text}

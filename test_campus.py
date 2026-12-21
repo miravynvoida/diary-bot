@@ -195,13 +195,16 @@ async def main():
         assert "A-102" in free_a["free"]
 
         # студент потока А не видит пары преподавателя потока Б
-        r = await c.get("/api/campus/teachers/search", params={"q": "Орлова", "week": 1}, headers=a_stud)
+        day_d = su.parse_iso(day)
+        search_week = max(1, (day_d - su.week_bounds(1)[0]).days // 7 + 1)
+        r = await c.get("/api/campus/teachers/search", params={"q": "Орлова", "week": search_week}, headers=a_stud)
         assert r.status_code == 200, r.text
         assert r.json()["count"] == 0, r.text
 
-        r = await c.get("/api/campus/teachers/search", params={"q": "Орлова", "week": 1}, headers=b_stud)
+        r = await c.get("/api/campus/teachers/search", params={"q": "Орлова", "week": search_week}, headers=b_stud)
         assert r.status_code == 200 and r.json()["count"] >= 1, r.text
         assert all(i["group_name"] in ("К 1", "К 2", tag) for i in r.json()["items"]), r.text
+        assert all(i.get("date_iso") == day for i in r.json()["items"]), r.text
 
         # поиск аудитории: A-101 в потоке Б только К 1
         r = await c.get("/api/campus/rooms/search", params={"q": "A-101", "week": 1}, headers=b_teach)

@@ -6,6 +6,7 @@ import type { IdentitiesInfo } from '../../api/auth';
 import { useJournal } from '../../context/JournalContext';
 import type { Subject } from '../../types';
 import { ThemeToggle } from '../common/ThemeToggle';
+import { formatDateTimeRu } from '../../utils/calendar';
 
 const FIELD =
   'w-full px-3 py-2.5 rounded-xl bg-inset text-xs text-ink placeholder:text-ink-6 outline-none focus:ring-1 focus:ring-ov/20 border border-ov/[0.06] font-mono';
@@ -308,7 +309,7 @@ export const TeacherProfile: React.FC<{
                   </div>
                   <div className="text-ink-5 mt-0.5">
                     {(s.platform || 'web').toUpperCase()}
-                    {s.last_seen_at ? ` · ${new Date(s.last_seen_at).toLocaleString('ru-RU')}` : ''}
+                    {s.last_seen_at ? ` · ${formatDateTimeRu(s.last_seen_at)}` : ''}
                   </div>
                 </div>
                 {!s.current && (

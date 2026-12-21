@@ -20,6 +20,7 @@ import { SiteSwitch } from '../common/SiteSwitch';
 import { SiteTimePicker, normalizeHm } from '../common/SiteTimePicker';
 import { calculateGPA } from '../../utils/gradeCalculations';
 import { useTheme } from '../../utils/useTheme';
+import { formatDateTimeRu } from '../../utils/calendar';
 
 const FIELD =
   'w-full px-3 py-2.5 rounded-xl bg-inset text-xs text-ink placeholder:text-ink-6 outline-none focus:ring-1 focus:ring-ov/20 border border-ov/[0.06] font-mono';
@@ -514,7 +515,7 @@ export const ProfileView: React.FC = () => {
                     <div className="text-ink-5 mt-0.5">
                       {(s.platform || 'web').toUpperCase()}
                       {s.last_seen_at
-                        ? ` · был(а) ${new Date(s.last_seen_at).toLocaleString('ru-RU')}`
+                        ? ` · был(а) ${formatDateTimeRu(s.last_seen_at)}`
                         : ''}
                     </div>
                   </div>
@@ -569,7 +570,7 @@ export const ProfileView: React.FC = () => {
                       {e.device ? ` · ${e.device}` : ''}
                     </span>
                     <span className="shrink-0 text-ink-6 tabular-nums">
-                      {e.created_at ? new Date(e.created_at).toLocaleString('ru-RU') : ''}
+                      {e.created_at ? formatDateTimeRu(e.created_at) : ''}
                     </span>
                   </li>
                 ))}

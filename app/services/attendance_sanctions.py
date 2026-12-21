@@ -261,7 +261,7 @@ async def apply_sanction(
     if not clean_dates:
         raise ValueError("Укажите хотя бы одну дату")
 
-    now_msk = su.now().strftime("%d.%m.%Y %H:%M:%S")
+    now_msk = su.now().strftime("%d.%m.%y %H:%M:%S")
     cmt = (comment or "Санкция за пропуск опроса посещаемости").strip()[:255]
     lesson_ids: list[int] = []
     grades_set = 0

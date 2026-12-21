@@ -590,7 +590,7 @@ async def commit_ocr_grades(
         raise HTTPException(status_code=422, detail="Исправьте ячейки: " + "; ".join(errors[:5])
                             + (f" … и ещё {len(errors) - 5}" if len(errors) > 5 else ""))
 
-    now_msk = su_now().strftime("%d.%m.%Y %H:%M:%S")
+    now_msk = su_now().strftime("%d.%m.%y %H:%M:%S")
     scope = scope_names(target_group)
 
     # Колонки-занятия: берём существующие (в т.ч. общие для потока), недостающие создаём в группе

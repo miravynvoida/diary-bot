@@ -55,7 +55,7 @@ async def list_announcements(
             "title": a.title,
             "text": a.text,
             "group_name": a.group_name,
-            "date": a.created_at.strftime("%d.%m %H:%M")
+            "date": a.created_at.strftime("%d.%m.%y %H:%M")
         }
         for a in items
     ]

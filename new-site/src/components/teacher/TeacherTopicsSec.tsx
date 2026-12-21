@@ -4,6 +4,7 @@ import { planLessonTopics, fetchUpcomingLessons } from '../../api';
 import type { UpcomingLesson } from '../../types';
 import { SiteSelect } from '../common/SiteSelect';
 import { BookOpen } from 'lucide-react';
+import { formatDateRu } from '../../utils/calendar';
 
 type Row = UpcomingLesson & { topicDraft: string };
 
@@ -104,7 +105,7 @@ export const TeacherTopicsSec: React.FC = () => {
           {rows.map((r, idx) => (
             <div key={`${r.date}-${r.pairNumber}-${idx}`} className="px-3.5 py-3 space-y-1.5">
               <div className="text-[11px] text-ink-6 font-mono">
-                {r.date} · пара {r.pairNumber}
+                {formatDateRu(r.date)} · пара {r.pairNumber}
                 {r.startTime ? ` · ${r.startTime}–${r.endTime}` : ''}
               </div>
               <input

@@ -380,6 +380,6 @@ async def archive_due_homework():
         )).scalars().all()
         for hw in rows:
             hw.archived = True
-            hw.archived_at = n.strftime("%d.%m.%Y %H:%M")
+            hw.archived_at = n.strftime("%d.%m.%y %H:%M")
         await session.commit()
         return len(rows)

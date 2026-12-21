@@ -11,13 +11,18 @@ interface CalendarPickerProps {
   onSelectDate: (d: Date) => void;
   /** Показать кнопку «Сегодня» */
   showToday?: boolean;
+  /** Не раньше этой даты (включительно). */
+  minDate?: Date;
 }
+
+const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 
 /** Сетка календаря в стиле мини-приложения (без модалки). */
 export const CalendarPicker: React.FC<CalendarPickerProps> = ({
   selectedDate,
   onSelectDate,
   showToday = true,
+  minDate,
 }) => {
   const [viewDate, setViewDate] = useState(() => new Date(selectedDate));
 
@@ -80,19 +85,25 @@ export const CalendarPicker: React.FC<CalendarPickerProps> = ({
             selectedDate.getMonth() === month &&
             selectedDate.getDate() === d;
           const isWeekend = currentCellDate.getDay() === 0;
+          const disabled = Boolean(minDate && startOfDay(currentCellDate) < startOfDay(minDate));
 
-          const cellClasses = isSelected
-            ? 'bg-inverse text-on-inverse font-semibold'
-            : isWeekend
-              ? 'text-ink-7 hover:bg-ov/[0.04]'
-              : 'text-ink-2 hover:bg-ov/[0.06]';
+          const cellClasses = disabled
+            ? 'text-ink-7 opacity-30 cursor-default'
+            : isSelected
+              ? 'bg-inverse text-on-inverse font-semibold'
+              : isWeekend
+                ? 'text-ink-7 hover:bg-ov/[0.04]'
+                : 'text-ink-2 hover:bg-ov/[0.06]';
 
           return (
             <button
               key={`day-${d}`}
               type="button"
-              onClick={() => onSelectDate(new Date(year, month, d))}
-              className={`h-9 flex items-center justify-center rounded-lg font-medium transition-colors cursor-pointer ${cellClasses}`}
+              disabled={disabled}
+              onClick={() => {
+                if (!disabled) onSelectDate(new Date(year, month, d));
+              }}
+              className={`h-9 flex items-center justify-center rounded-lg font-medium transition-colors ${disabled ? '' : 'cursor-pointer'} ${cellClasses}`}
             >
               {d}
             </button>

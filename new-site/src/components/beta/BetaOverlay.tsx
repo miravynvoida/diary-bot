@@ -4,6 +4,9 @@ import { useJournal } from '../../context/JournalContext';
 import { betaApi, type BetaClockCommand, type BetaPerson, type BetaState } from '../../api/beta';
 import { clearBetaLog, getBetaLog, subscribeBetaLog } from '../../utils/betaLog';
 import { getBetaHudOn, setBetaHudOn, subscribeBetaHud } from '../../utils/betaHud';
+import { SiteDateField } from '../common/SiteDateField';
+import { SiteTimePicker } from '../common/SiteTimePicker';
+import { formatDateTimeRu } from '../../utils/calendar';
 
 type Tab = 'state' | 'clock' | 'actions' | 'data' | 'as' | 'log';
 const TABS: { id: Tab; label: string }[] = [
@@ -90,7 +93,7 @@ export const BetaOverlay: React.FC = () => {
   const clock = (cmd: BetaClockCommand) =>
     run(async () => {
       const r = await betaApi.clock({ ...cmd, group: activeGroup });
-      return `Время: ${r.clock.now}`;
+      return `Время: ${formatDateTimeRu(r.clock.now_iso || r.clock.now)}`;
     }, true);
 
   const shifted = st?.clock.shifted;
@@ -198,7 +201,7 @@ export const BetaOverlay: React.FC = () => {
               {st && tab === 'state' && (
                 <div className="space-y-1.5 text-ink-3">
                   <Row k="Сборка" v={st.version_label || `V${st.version} · ${st.build}`} />
-                  <Row k="Время (МСК)" v={`${st.clock.now}, ${st.clock.weekday}`} />
+                  <Row k="Время (МСК)" v={`${formatDateTimeRu(st.clock.now_iso || st.clock.now)}, ${st.clock.weekday}`} />
                   <Row k="Сдвиг часов" v={st.clock.shifted ? `${st.clock.offset_minutes} мин` : 'нет'} warn={st.clock.shifted} />
                   <Row k="Учебная неделя" v={String(st.study_week)} />
                   <Row k="База данных" v={st.database} />
@@ -239,7 +242,7 @@ export const BetaOverlay: React.FC = () => {
               {st && tab === 'clock' && (
                 <div className="space-y-3">
                   <div className="text-ink-5">
-                    Сейчас: <b className="text-ink">{st.clock.now}</b>. Сдвиг применяется ко всему серверу: рассылки тестового бота,
+                    Сейчас: <b className="text-ink">{formatDateTimeRu(st.clock.now_iso || st.clock.now)}</b>. Сдвиг применяется ко всему серверу: рассылки тестового бота,
                     опрос, архив ДЗ. Не включайте в боевом боте.
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -262,13 +265,22 @@ export const BetaOverlay: React.FC = () => {
                       Сбросить
                     </button>
                   </div>
-                  <div className="flex gap-2">
-                    <input
-                      type="datetime-local"
-                      value={setTime}
-                      onChange={(e) => setSetTime(e.target.value)}
-                      className="flex-1 rounded-xl bg-inset border border-ov/[0.08] px-3 py-2 text-ink text-[12px]"
-                    />
+                  <div className="flex flex-col gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <SiteDateField
+                        value={setTime.slice(0, 10)}
+                        onChange={(iso) => setSetTime(iso ? `${iso}T${(setTime.slice(11, 16) || '08:30')}` : '')}
+                        className="flex-1 min-w-[9rem]"
+                      />
+                      <SiteTimePicker
+                        value={setTime.slice(11, 16) || '08:30'}
+                        onChange={(hm) => {
+                          const day = setTime.slice(0, 10);
+                          if (day) setSetTime(`${day}T${hm}`);
+                        }}
+                        minuteStep={1}
+                      />
+                    </div>
                     <button type="button" disabled={busy || !setTime} className={btn} onClick={() => void clock({ set_time: setTime })}>
                       Установить
                     </button>

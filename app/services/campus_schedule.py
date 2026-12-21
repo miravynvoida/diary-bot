@@ -161,9 +161,21 @@ async def free_rooms(
     }
 
 
+def _template_date_iso(item: ScheduleItem) -> str | None:
+    """Дата шаблонной пары: week_num + день недели."""
+    if not item.week_num or not item.day:
+        return None
+    try:
+        idx = WEEKDAYS_RU.index(item.day)
+    except ValueError:
+        return None
+    monday, _ = su.week_bounds(int(item.week_num))
+    return su.iso(monday + timedelta(days=idx))
+
+
 def _pair_dict(item: ScheduleItem, *, group: str | None = None, date_iso: str | None = None) -> dict:
     st, en = su.pair_times(item.pair_number, item.start_time, item.end_time)
-    d_iso = date_iso or item.date_iso
+    d_iso = date_iso or item.date_iso or _template_date_iso(item)
     weekday = ""
     if d_iso:
         try:
@@ -277,26 +289,9 @@ def merge_joint_teacher_pairs(pairs: list[dict]) -> list[dict]:
     return merged
 
 
-async def find_by_teacher(
-    db: AsyncSession,
-    name_query: str,
-    stream_id: int,
-    *,
-    week: int | None = None,
-    days_ahead: int | None = 14,
-    limit: int = 100,
-) -> list[dict]:
-    """Пары преподавателя: матч по ScheduleItem.teacher; при days_ahead — разворачиваем дни через get_day_lessons."""
-    q = (name_query or "").strip()
-    if len(q) < 2:
-        return []
-    groups = groups_of_stream(stream_id)
-    if not groups:
-        return []
-
-    # Также подтягиваем ФИО преподавателей из users (role=teacher) своего потока
-    teachers = (await db.execute(select(User).where(User.role == "teacher"))).scalars().all()
+async def _teacher_aliases_for_query(db: AsyncSession, q: str, stream_id: int) -> set[str]:
     aliases = {q}
+    teachers = (await db.execute(select(User).where(User.role == "teacher"))).scalars().all()
     for t in teachers:
         if stream_id_of(t.group_name) != stream_id:
             continue
@@ -305,28 +300,73 @@ async def find_by_teacher(
             parts = (t.full_name or "").split()
             if parts:
                 aliases.add(parts[0])
+    return aliases
 
+
+async def _teacher_pairs_on_days(
+    db: AsyncSession,
+    groups: list[str],
+    aliases: set[str],
+    days: list,
+    *,
+    limit: int,
+    skip_canceled: bool,
+) -> list[dict]:
     out: list[dict] = []
-    if days_ahead is not None and week is None:
+    for d in days:
+        day_iso = su.iso(d)
+        for group in groups:
+            for ls in await su.get_day_lessons(db, day_iso, group):
+                if skip_canceled and (ls.status or "normal") == "canceled":
+                    continue
+                if not any(_teacher_match(ls.teacher, a) for a in aliases):
+                    continue
+                out.append(_pair_dict(ls, group=group, date_iso=day_iso))
+                if len(out) >= limit:
+                    return out
+    return out
+
+
+async def find_by_teacher(
+    db: AsyncSession,
+    name_query: str,
+    stream_id: int,
+    *,
+    week: int | None = None,
+    days_ahead: int | None = 14,
+    limit: int = 5000,
+) -> list[dict]:
+    """Пары преподавателя: матч по ScheduleItem.teacher.
+
+    week — учебная неделя, дни разворачиваются через get_day_lessons (точечные даты и замены).
+    days_ahead — окно от сегодня. Без week и days_ahead — шаблон сетки с вычисленной датой.
+    """
+    q = (name_query or "").strip()
+    if len(q) < 2:
+        return []
+    groups = groups_of_stream(stream_id)
+    if not groups:
+        return []
+
+    aliases = await _teacher_aliases_for_query(db, q, stream_id)
+
+    if week is not None:
+        monday, _ = su.week_bounds(week)
+        days = [monday + timedelta(days=i) for i in range(7)]
+        return await _teacher_pairs_on_days(
+            db, groups, aliases, days, limit=limit, skip_canceled=False
+        )
+
+    if days_ahead is not None:
         today = su.now().date()
-        for i in range(max(1, days_ahead) + 1):
-            d = today + timedelta(days=i)
-            day_iso = su.iso(d)
-            for group in groups:
-                for ls in await su.get_day_lessons(db, day_iso, group):
-                    if (ls.status or "normal") == "canceled":
-                        continue
-                    if not any(_teacher_match(ls.teacher, a) for a in aliases):
-                        continue
-                    out.append(_pair_dict(ls, group=group, date_iso=day_iso))
-                    if len(out) >= limit:
-                        return out
-        return out
+        days = [today + timedelta(days=i) for i in range(max(1, days_ahead) + 1)]
+        return await _teacher_pairs_on_days(
+            db, groups, aliases, days, limit=limit, skip_canceled=True
+        )
 
     stmt = select(ScheduleItem).where(ScheduleItem.group_name.in_(groups))
-    if week is not None:
-        stmt = stmt.where(ScheduleItem.week_num == week)
     items = (await db.execute(stmt.order_by(ScheduleItem.week_num, ScheduleItem.day, ScheduleItem.pair_number))).scalars().all()
+    out: list[dict] = []
     for it in items:
         if (it.status or "normal") == "canceled":
             continue
@@ -431,9 +471,11 @@ def free_rooms_text(payload: dict) -> str:
     """Текст для бота / копирования."""
     free = payload.get("free") or []
     occupied = payload.get("occupied") or []
+    d_iso = str(payload.get("date") or "")
+    date_label = su.fmt_dmy(d_iso) if len(d_iso) == 10 and d_iso[4:5] == "-" else d_iso
     lines = [
         f"🚪 Свободные аудитории",
-        f"📅 {payload.get('date')} · {payload.get('pair_number')} пара ({payload.get('time')})",
+        f"📅 {date_label} · {payload.get('pair_number')} пара ({payload.get('time')})",
         f"🏛 {payload.get('stream_name') or 'поток'}",
         "",
     ]

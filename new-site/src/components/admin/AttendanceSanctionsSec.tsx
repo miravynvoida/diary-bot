@@ -6,6 +6,7 @@ import { SiteCheckbox } from '../common/SiteCheckbox';
 import { SiteSwitch } from '../common/SiteSwitch';
 import * as owner from '../../api/owner';
 import { ApiError } from '../../api/client';
+import { formatDateRu, formatDateTimeRu } from '../../utils/calendar';
 
 /** Создатель: кто не отмечает посещаемость + ручные санкции «Н» (без авто). */
 export const AttendanceSanctionsSec: React.FC = () => {
@@ -298,7 +299,7 @@ export const AttendanceSanctionsSec: React.FC = () => {
               {row.student_name} · {row.subject_name} · «{row.grade_value}»
             </div>
             <div className="text-[11px] text-ink-6 font-mono">
-              {row.group_name} · {row.dates.join(', ')} · {row.created_at_msk}
+              {row.group_name} · {row.dates.map((d) => formatDateRu(d)).join(', ')} · {formatDateTimeRu(row.created_at_msk)}
             </div>
             {row.comment && <div className="text-[11px] text-ink-5">{row.comment}</div>}
             <div className="text-[10px] text-ink-6">кем: {row.applied_by_name}</div>

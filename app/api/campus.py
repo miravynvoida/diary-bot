@@ -69,8 +69,8 @@ async def free_rooms(
 @router.get("/teachers/search")
 async def search_teachers(
     q: str = Query(..., min_length=2),
-    week: int | None = Query(default=None),
-    days: int | None = Query(default=14, ge=1, le=60),
+    week: int | None = Query(default=None, ge=1, le=52),
+    days: int | None = Query(default=None, ge=1, le=60),
     group: str | None = Query(default=None),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),

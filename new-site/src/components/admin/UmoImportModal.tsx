@@ -4,6 +4,7 @@ import { commitUmoSchedule, parseUmoSchedule, type UmoPreview } from '../../api'
 import { ApiError } from '../../api/client';
 import { useJournal } from '../../context/JournalContext';
 import { Modal } from '../common/Modal';
+import { formatDateRu } from '../../utils/calendar';
 
 interface Props {
   isOpen: boolean;
@@ -141,7 +142,7 @@ export const UmoImportModal: React.FC<Props> = ({ isOpen, onClose, onImported })
                 <div className="mt-1 space-y-0.5">
                   {g.pairs.slice(0, 6).map((p, i) => (
                     <div key={i} className="text-[11px] text-ink-4">
-                      {p.date_iso} · {p.pair_number}п · {p.subject_name}
+                      {formatDateRu(p.date_iso)} · {p.pair_number}п · {p.subject_name}
                       {p.room ? ` · ${p.room}` : ''}
                       {p.teacher ? ` · ${p.teacher}` : ''}
                       {p.replacement_note ? ` · ${p.replacement_note}` : ''}

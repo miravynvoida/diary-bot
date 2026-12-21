@@ -3,6 +3,7 @@ import { Check, X, RefreshCw } from 'lucide-react';
 import { decideStudentRequest, fetchStudentRequests, type StudentChangeRequest } from '../../api';
 import { useJournal } from '../../context/JournalContext';
 import { ApiError } from '../../api/client';
+import { formatDateTimeRu } from '../../utils/calendar';
 
 const ACTION_LABEL: Record<string, string> = {
   create: 'Создание',
@@ -85,7 +86,7 @@ export const ApprovalsSec: React.FC = () => {
                     </div>
                     <div className="text-[11px] text-ink-5 mt-0.5">
                       {r.groupName} · от {r.requesterName}
-                      {r.createdAt ? ` · ${r.createdAt.slice(0, 16).replace('T', ' ')}` : ''}
+                      {r.createdAt ? ` · ${formatDateTimeRu(r.createdAt)}` : ''}
                     </div>
                   </div>
                   <div className="flex gap-1.5 shrink-0">

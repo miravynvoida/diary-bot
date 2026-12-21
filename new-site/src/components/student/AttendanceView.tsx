@@ -3,6 +3,8 @@ import { AnimatePresence, motion } from 'motion/react';
 import { useJournal } from '../../context/JournalContext';
 import { ModuleMaintenanceNotice } from '../common/ModuleMaintenanceNotice';
 import { SiteCheckbox } from '../common/SiteCheckbox';
+import { SiteDateField } from '../common/SiteDateField';
+import { formatDateRu } from '../../utils/calendar';
 import { isModuleMaintenanceActive } from '../../utils/portalHelpers';
 import { Check, ChevronDown, Clock, XCircle, CheckCircle2, Thermometer, Timer, RotateCcw } from 'lucide-react';
 import { AttendanceStatus } from '../../types';
@@ -210,7 +212,7 @@ export const AttendanceView: React.FC = () => {
         return (
           <span className="text-rose-300 font-medium inline-flex items-center gap-1.5">
             <XCircle size={13} /> Меня не будет{reason ? ` · ${reason}` : ''}
-            {attendanceToday?.untilDate ? ` · до ${attendanceToday.untilDate}` : ''}
+            {attendanceToday?.untilDate ? ` · до ${formatDateRu(attendanceToday.untilDate)}` : ''}
           </span>
         );
     }
@@ -385,12 +387,12 @@ export const AttendanceView: React.FC = () => {
                 />
                 <label className="block space-y-1 px-1">
                   <span className="text-[11px] text-ink-6">До какого числа (включительно) — необязательно</span>
-                  <input
-                    type="date"
+                  <SiteDateField
                     value={untilDate}
                     min={attendanceToday?.date || undefined}
-                    onChange={(e) => setUntilDate(e.target.value)}
-                    className="w-full p-2.5 rounded-xl input-calm text-xs"
+                    onChange={setUntilDate}
+                    allowClear
+                    placeholder="Не указано"
                   />
                 </label>
                 <button
@@ -400,10 +402,10 @@ export const AttendanceView: React.FC = () => {
                 >
                   {chip || reasonText.trim()
                     ? untilDate
-                      ? `Отправить до ${untilDate}`
+                      ? `Отправить до ${formatDateRu(untilDate)}`
                       : 'Отправить с причиной'
                     : untilDate
-                      ? `Отправить до ${untilDate}`
+                      ? `Отправить до ${formatDateRu(untilDate)}`
                       : 'Отправить без причины'}
                 </button>
               </div>

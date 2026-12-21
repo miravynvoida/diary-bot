@@ -18,6 +18,7 @@ import {
   Paperclip,
   Loader2,
 } from 'lucide-react';
+import { formatDateTimeRu } from '../../utils/calendar';
 import { MailCompose } from '../common/MailCompose';
 import { HomeworkAttachments } from '../common/HomeworkAttachments';
 import { uploadTicketFile } from '../../api';
@@ -201,7 +202,7 @@ export const TicketsSec: React.FC = () => {
                 <span className="truncate">
                   {MAIL_CHANNEL_LABELS[t.channel] || TICKET_CATEGORY_LABELS[t.category]}
                 </span>
-                <span className="font-mono tabular-nums shrink-0">{t.updatedAt}</span>
+                <span className="font-mono tabular-nums shrink-0">{formatDateTimeRu(t.updatedAt)}</span>
               </div>
             </button>
           );
@@ -306,7 +307,7 @@ export const TicketsSec: React.FC = () => {
                   <span className={isStaff ? 'text-emerald-300 font-medium' : 'text-ink-3 font-medium'}>
                     {r.authorName} {isStaff ? '· Ответ' : '· Автор'}
                   </span>
-                  <span className="text-ink-6 font-mono tabular-nums">{r.createdAt}</span>
+                  <span className="text-ink-6 font-mono tabular-nums">{formatDateTimeRu(r.createdAt)}</span>
                 </div>
                 <p className="text-ink-2 leading-relaxed whitespace-pre-wrap">{r.text}</p>
                 {r.files && r.files.length > 0 && (

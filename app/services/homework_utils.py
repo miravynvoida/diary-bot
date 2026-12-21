@@ -18,7 +18,7 @@ def is_iso_due(value: str | None) -> bool:
 
 
 def due_human(hw: Homework) -> str:
-    """Срок для показа: «28.10 · 2 пара» или исходный текст для старых записей."""
+    """Срок для показа: «28.10.26 · 2 пара» или исходный текст для старых записей."""
     if hw.due_date and is_iso_due(hw.due_date):
         base = su.fmt_dm(hw.due_date)
         return f"{base} · {hw.due_pair} пара" if hw.due_pair else base
@@ -56,7 +56,7 @@ async def archive_expired_homework(session: AsyncSession, n: datetime | None = N
         end = await _due_end(session, hw)
         if end and n >= end:
             hw.archived = True
-            hw.archived_at = n.strftime("%d.%m.%Y %H:%M")
+            hw.archived_at = n.strftime("%d.%m.%y %H:%M")
             moved += 1
     if moved:
         await session.commit()

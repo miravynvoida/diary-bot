@@ -6,36 +6,40 @@ import { useJournal } from '../../context/JournalContext';
 import { SiteSelect } from '../common/SiteSelect';
 import { CalendarModal } from '../common/CalendarModal';
 import { TeacherFinder } from '../common/TeacherFinder';
+import { formatDateRu, isoFromDate } from '../../utils/calendar';
 
 function PairList({ items }: { items: CampusPair[] }) {
   if (!items.length) {
     return <div className="text-xs text-ink-6 py-4 text-center">Ничего не найдено</div>;
   }
   return (
-    <div className="surface rounded-2xl divide-y divide-ov/[0.05] overflow-hidden">
-      {items.map((p) => (
-        <div key={`${p.id}-${p.date_iso || p.day}-${p.group_name}`} className="px-3.5 py-2.5 text-xs">
-          <div className="text-[11px] text-ink-5 font-mono">
-            {p.date_iso || p.day}
-            {p.week_num ? ` · нед.${p.week_num}` : ''} · {p.pair_number} пара · {p.time_str}
-            {p.room ? ` · ауд. ${p.room}` : ''}
+    <div className="surface rounded-2xl divide-y divide-ov/[0.06] overflow-hidden">
+      {items.map((p) => {
+        const dateLabel = p.date_iso ? formatDateRu(p.date_iso) : p.day;
+        return (
+          <div key={`${p.id}-${p.date_iso || p.day}-${p.group_name}`} className="p-4 flex items-start gap-4">
+            <div className="w-12 shrink-0 text-right font-mono tabular-nums">
+              <div className="text-xs font-semibold text-ink">{p.start_time}</div>
+              <div className="text-[11px] text-ink-6 mt-0.5">{p.end_time}</div>
+            </div>
+            <div className="w-px self-stretch bg-ov/[0.06]" />
+            <div className="min-w-0 flex-1">
+              <div className="text-[11px] text-ink-5">
+                {dateLabel}
+                {p.week_num ? ` · нед. ${p.week_num}` : ''} · {p.pair_number} пара
+                {p.lesson_type ? ` · ${p.lesson_type}` : ''}
+                {p.room ? ` · ауд. ${p.room}` : ''}
+                {p.group_name ? ` · ${p.group_name}` : ''}
+              </div>
+              <div className="font-semibold text-sm text-ink mt-1">{p.subject_name}</div>
+              {p.teacher ? <div className="text-xs text-ink-5 mt-0.5 truncate">{p.teacher}</div> : null}
+              {p.replacement_note ? <div className="mt-1.5 text-xs text-warn">{p.replacement_note}</div> : null}
+            </div>
           </div>
-          <div className="font-medium text-ink mt-0.5">
-            {p.subject_name}
-            <span className="text-ink-5 font-normal"> · {p.group_name}</span>
-          </div>
-          {p.teacher ? <div className="text-[11px] text-ink-6 mt-0.5">{p.teacher}</div> : null}
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
-}
-
-function isoFromDate(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
 }
 
 /** Поиск по аудитории, свободные аудитории, пары преподавателя. */
@@ -62,11 +66,7 @@ export const TeacherCampusTools: React.FC = () => {
     }
   };
 
-  const freeDateLabel = freeDate.toLocaleDateString('ru-RU', {
-    day: 'numeric',
-    month: 'long',
-    weekday: 'short',
-  });
+  const freeDateLabel = formatDateRu(freeDate);
 
   return (
     <div className="space-y-4">

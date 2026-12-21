@@ -285,7 +285,7 @@ async def create_homework(
     if data.due_pair is not None and not is_iso_due(data.due_date):
         raise HTTPException(status_code=422, detail="Для привязки к паре нужна дата YYYY-MM-DD")
 
-    now_str = su_now().strftime("%d.%m.%Y %H:%M")
+    now_str = su_now().strftime("%d.%m.%y %H:%M")
     hw = Homework(
         subject_id=data.subject_id,
         group_name=target_group,
@@ -390,7 +390,7 @@ async def _set_archived(db: AsyncSession, user: User, hw_id: int, value: bool):
     if not hw or not verify_group_access(user, hw.group_name):
         raise HTTPException(status_code=404, detail="ДЗ не найдено")
     hw.archived = value
-    hw.archived_at = su_now().strftime("%d.%m.%Y %H:%M") if value else None
+    hw.archived_at = su_now().strftime("%d.%m.%y %H:%M") if value else None
     if not value and is_iso_due(hw.due_date):
         # Восстановленное задание с прошедшим сроком сразу снова ушло бы в архив — снимаем срок
         hw.due_date, hw.due_pair = None, None

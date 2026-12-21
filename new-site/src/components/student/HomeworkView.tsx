@@ -6,6 +6,7 @@ import { isModuleMaintenanceActive } from '../../utils/portalHelpers';
 import { CheckCircle2, Circle, Copy, Check, Eye, EyeOff } from 'lucide-react';
 import type { HomeworkItem } from '../../types';
 import { HomeworkAttachments } from '../common/HomeworkAttachments';
+import { formatDateRu, formatDateTimeRu } from '../../utils/calendar';
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -184,7 +185,7 @@ export const HomeworkView: React.FC = () => {
                           <>
                             <span aria-hidden="true">·</span>
                             <span className="text-amber-300/90 font-mono tabular-nums">
-                              до {item.dueLabel || item.dueDate}
+                              до {item.dueLabel || formatDateRu(item.dueDate)}
                             </span>
                           </>
                         )}
@@ -298,7 +299,7 @@ export const HomeworkView: React.FC = () => {
 
                   <div className="flex items-center justify-between text-[11px] text-ink-6 pt-3 border-t border-ov/[0.05] mt-3">
                     <span>{item.groupName === 'all' ? 'Весь поток' : item.groupName}</span>
-                    <span>{item.publishedAt}</span>
+                    <span>{formatDateTimeRu(item.publishedAt)}</span>
                   </div>
                 </motion.div>
               );

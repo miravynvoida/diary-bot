@@ -167,7 +167,7 @@ async def fsm_maintenance_until(message: types.Message, state: FSMContext, is_ow
             # Дополнительная валидация
             from datetime import datetime
             dt = datetime(y, m, d, hh, mm)
-            until_str = dt.strftime("%d.%m.%Y %H:%M")
+            until_str = dt.strftime("%d.%m.%y %H:%M")
         except Exception:
             await message.answer("⚠️ Формат: DD.MM.YYYY ЧЧ:ММ (например, 25.10.2026 18:00) или «-»:")
             return

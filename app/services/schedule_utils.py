@@ -52,13 +52,14 @@ def esc(s: str | None) -> str:
 
 
 def fmt_dmy(day_iso: str) -> str:
+    """Показ даты: ДД.ММ.ГГ."""
     y, m, d = day_iso.split("-")
-    return f"{d}.{m}.{y}"
+    return f"{d}.{m}.{y[-2:]}"
 
 
 def fmt_dm(day_iso: str) -> str:
-    y, m, d = day_iso.split("-")
-    return f"{d}.{m}"
+    """Показ даты: ДД.ММ.ГГ (год двумя цифрами)."""
+    return fmt_dmy(day_iso)
 
 
 def hm_ru(minutes: int) -> str:

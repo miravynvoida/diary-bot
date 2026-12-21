@@ -4,6 +4,7 @@ import { ApiError } from '../../api/client';
 import * as owner from '../../api/owner';
 import type { Platform } from '../../api/owner';
 import { SiteCheckbox } from '../common/SiteCheckbox';
+import { formatDateRu, formatDateTimeRu } from '../../utils/calendar';
 
 const PLATFORM_LABEL: Record<Platform, string> = { telegram: 'Telegram', max: 'MAX', web: 'Сайт' };
 const PLATFORM_COLOR: Record<Platform, string> = { telegram: '#4DA3FF', max: '#7B8CFF', web: '#34D399' };
@@ -15,11 +16,10 @@ const errMessage = (e: unknown) => (e instanceof ApiError ? e.message : 'Что-
 
 const fmtDateTime = (iso: string | null): string => {
   if (!iso) return '—';
-  const d = new Date(iso);
-  return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  return formatDateTimeRu(iso) || '—';
 };
 
-const fmtDay = (iso: string): string => iso.slice(8, 10) + '.' + iso.slice(5, 7);
+const fmtDay = (iso: string): string => formatDateRu(iso);
 
 const Trend: React.FC<{ pct: number | null }> = ({ pct }) => {
   if (pct === null) return <span className="text-ink-6">нет данных за прошлый период</span>;

@@ -6,6 +6,7 @@ import type { HomeworkFile, HomeworkItem, UpcomingLesson } from '../../types';
 import { HomeworkAttachments } from '../common/HomeworkAttachments';
 import { SiteSelect } from '../common/SiteSelect';
 import { SiteCheckbox } from '../common/SiteCheckbox';
+import { formatDateRu } from '../../utils/calendar';
 
 /** Значение селекта срока: '' — без срока, 'custom' — свой текст, иначе «ГГГГ-ММ-ДД|номер пары» */
 const CUSTOM = 'custom';
@@ -347,7 +348,7 @@ export const HomeworkSec: React.FC = () => {
                   <div>
                     <div className="text-[11px] text-ink-6">
                       {hw.subjectName} · {hw.groupName === 'all' ? 'весь поток' : hw.groupName}
-                      {hw.dueLabel || hw.dueDate ? ` · до ${hw.dueLabel || hw.dueDate}` : ''}
+                      {hw.dueLabel || hw.dueDate ? ` · до ${hw.dueLabel || formatDateRu(hw.dueDate)}` : ''}
                     </div>
                     <h4 className="font-semibold text-sm text-ink mt-0.5">{hw.title}</h4>
                   </div>
@@ -421,7 +422,7 @@ export const HomeworkSec: React.FC = () => {
                   <div className="min-w-0">
                     <div className="text-[11px] text-ink-6">
                       {hw.subjectEmoji} {hw.subjectName}
-                      {hw.dueLabel || hw.dueDate ? ` · срок был ${hw.dueLabel || hw.dueDate}` : ''}
+                      {hw.dueLabel || hw.dueDate ? ` · срок был ${hw.dueLabel || formatDateRu(hw.dueDate)}` : ''}
                     </div>
                     <h4 className="font-semibold text-sm text-ink-4 mt-0.5">{hw.title}</h4>
                   </div>

@@ -327,7 +327,7 @@ async def seed_demo(db: AsyncSession, user: User, group: str | None = None) -> d
 
     n = su.now()
     today, tomorrow = su.today_iso(n), su.iso(n.date() + timedelta(days=1))
-    stamp = n.strftime("%d.%m.%Y %H:%M")
+    stamp = n.strftime("%d.%m.%y %H:%M")
 
     # Расписание: точечные записи перекрывают шаблон недели на этих датах
     for day_iso in (today, tomorrow):

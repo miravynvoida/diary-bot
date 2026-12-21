@@ -5,6 +5,7 @@ import { copyScheduleWeek, fetchScheduleForEditor, saveScheduleWeek, postWeekBre
 import { ApiError } from '../../api/client';
 import { getWeekRangeText } from '../../utils/calendar';
 import { Modal } from '../common/Modal';
+import { SiteDateField } from '../common/SiteDateField';
 import { SiteSelect } from '../common/SiteSelect';
 import { CampusTools } from '../common/CampusTools';
 import { ChevronLeft, ChevronRight, Copy, Save, Edit3, Upload, CalendarOff, FileSpreadsheet } from 'lucide-react';
@@ -679,21 +680,11 @@ export const ScheduleSec: React.FC = () => {
           <div className="grid grid-cols-2 gap-2">
             <div>
               <label className="text-[11px] text-ink-5 block mb-1">С даты</label>
-              <input
-                type="date"
-                value={breakFrom}
-                onChange={(e) => setBreakFrom(e.target.value)}
-                className="w-full text-xs p-2.5 rounded-xl input-calm"
-              />
+              <SiteDateField value={breakFrom} onChange={setBreakFrom} allowClear />
             </div>
             <div>
               <label className="text-[11px] text-ink-5 block mb-1">По дату</label>
-              <input
-                type="date"
-                value={breakTo}
-                onChange={(e) => setBreakTo(e.target.value)}
-                className="w-full text-xs p-2.5 rounded-xl input-calm"
-              />
+              <SiteDateField value={breakTo} onChange={setBreakTo} allowClear min={breakFrom || undefined} />
             </div>
           </div>
           <p className="text-[11px] text-ink-6">

@@ -55,7 +55,8 @@ def _pairs_text(items: list[dict], *, empty: str) -> str:
         return empty
     lines = []
     for p in items[:40]:
-        day = p.get("date_iso") or p.get("day") or ""
+        raw_day = p.get("date_iso") or ""
+        day = su.fmt_dmy(raw_day) if raw_day and len(raw_day) == 10 else (p.get("day") or raw_day)
         week = f" · нед.{p['week_num']}" if p.get("week_num") else ""
         room = f" · ауд. {p['room']}" if p.get("room") else ""
         lines.append(

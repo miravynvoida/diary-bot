@@ -12,7 +12,7 @@ import {
   checkAttestationStatus,
 } from '../../utils/gradeCalculations';
 import { isModuleMaintenanceActive } from '../../utils/portalHelpers';
-import { formatLessonDate } from '../../utils/calendar';
+import { formatDateTimeRu, formatLessonDate } from '../../utils/calendar';
 import { ScholarshipCard } from './ScholarshipCard';
 import {
   ChevronDown,
@@ -421,7 +421,7 @@ export const CabinetView: React.FC<CabinetViewProps> = ({ onOpenNewsArchive }) =
                                     {item.subj?.name}
                                   </div>
                                   <div className="text-[11px] text-ink-6 truncate mt-0.5">
-                                    {item.lesson?.date} · {item.lesson?.type} · {item.lesson?.topic}
+                                    {formatLessonDate(item.lesson?.date || '')} · {item.lesson?.type} · {item.lesson?.topic}
                                   </div>
                                 </div>
                                 <GradeBadge value={item.grade.value} size="sm" />
@@ -461,7 +461,7 @@ export const CabinetView: React.FC<CabinetViewProps> = ({ onOpenNewsArchive }) =
                                     {item.subj?.name}
                                   </div>
                                   <div className="text-[11px] text-ink-6 truncate mt-0.5">
-                                    {item.lesson?.date} · {item.lesson?.topic}
+                                    {formatLessonDate(item.lesson?.date || '')} · {item.lesson?.topic}
                                   </div>
                                 </div>
                                 <GradeBadge value={item.grade.value} size="sm" />
@@ -511,7 +511,7 @@ export const CabinetView: React.FC<CabinetViewProps> = ({ onOpenNewsArchive }) =
               <div className="flex items-center justify-between gap-2 mb-1.5">
                 <span className="text-[11px] font-medium text-ink-5 flex items-center gap-1.5">
                   <Megaphone size={12} strokeWidth={1.75} />
-                  <span>Объявление · {latestNews.date}</span>
+                  <span>Объявление · {formatDateTimeRu(latestNews.date)}</span>
                 </span>
                 <button
                   onClick={onOpenNewsArchive}

@@ -265,3 +265,56 @@ export function isInsideMiniApp(): boolean {
   const b = getPlatformBridge();
   return b.kind === 'telegram' || b.kind === 'max';
 }
+
+const DESKTOP_MINIAPP_PLATFORMS = new Set([
+  'tdesktop',
+  'macos',
+  'linux',
+  'unigram',
+  'desktop',
+]);
+const MOBILE_MINIAPP_PLATFORMS = new Set(['ios', 'android', 'android_x']);
+const WEB_MINIAPP_PLATFORMS = new Set(['web', 'weba', 'webk']);
+
+export type DesktopUiProbe = {
+  width?: number;
+  ua?: string;
+  kind?: BridgeKind;
+  platform?: string | null;
+};
+
+function isPhoneUa(ua: string): boolean {
+  return /Android|iPhone|iPod/i.test(ua);
+}
+
+/** Компьютерная вёрстка: широкий браузер или Mini App Telegram/MAX на ПК. */
+export function preferDesktopUi(probe: DesktopUiProbe = {}): boolean {
+  const width = probe.width ?? (typeof window !== 'undefined' ? window.innerWidth : 1280);
+  const ua = probe.ua ?? (typeof navigator !== 'undefined' ? navigator.userAgent || '' : '');
+  const bridge = probe.kind || probe.platform !== undefined ? null : getPlatformBridge();
+  const kind = probe.kind ?? bridge?.kind ?? 'web';
+  const platform = (probe.platform ?? bridge?.platform ?? '').trim().toLowerCase();
+
+  if (kind === 'telegram' || kind === 'max') {
+    if (MOBILE_MINIAPP_PLATFORMS.has(platform)) return false;
+    if (DESKTOP_MINIAPP_PLATFORMS.has(platform)) return true;
+    if (WEB_MINIAPP_PLATFORMS.has(platform) || !platform) {
+      if (isPhoneUa(ua)) return false;
+      return width >= 900;
+    }
+  }
+
+  if (isPhoneUa(ua)) return false;
+  if (/iPad/i.test(ua)) return width >= 900;
+  return width >= 1024;
+}
+
+/** Нативный PDF браузера на ПК; на телефонах iframe часто показывает только 1-ю страницу. */
+export function canUseNativePdfViewer(probe: DesktopUiProbe = {}): boolean {
+  const ua = probe.ua ?? (typeof navigator !== 'undefined' ? navigator.userAgent || '' : '');
+  if (/Android|iPhone|iPad|iPod/i.test(ua)) return false;
+  if (typeof navigator !== 'undefined' && navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) {
+    return false;
+  }
+  return preferDesktopUi(probe);
+}

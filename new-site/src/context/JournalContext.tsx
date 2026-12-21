@@ -25,7 +25,7 @@ import {
 } from '../types';
 import * as api from '../api';
 import { ApiError, ensurePlatformInitData, hasAuthContext, resetPlatformInitProbe } from '../api/client';
-import { getPlatformBridge } from '../utils/platformBridge';
+import { getPlatformBridge, preferDesktopUi } from '../utils/platformBridge';
 import { normalizeMaintenanceConfig } from '../utils/portalHelpers';
 import { setFirstMonday } from '../utils/calendar';
 
@@ -351,9 +351,9 @@ export const JournalProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [asUser, setAsUser] = useState<{ id: number; name: string; role: string; group: string } | null>(null);
   const [activeGroup, setActiveGroupState] = useState<GroupName>('');
 
-  // Внутри Telegram/MAX всегда мобильный формат; в браузере — по ширине экрана (можно переключить вручную)
+  // Mini App на телефоне — мобильная вёрстка; Mini App на компьютере и широкий браузер — ПК.
   const [platformMode, setPlatformMode] = useState<PlatformMode>(() =>
-    getPlatformBridge().initData || window.innerWidth < 1024 ? 'tg' : 'web'
+    preferDesktopUi() ? 'web' : 'tg'
   );
   const [activeStudentTab, setActiveStudentTab] = useState<StudentTab>('cabinet');
   const [isAdminView, setIsAdminViewState] = useState<boolean>(false);
@@ -470,15 +470,14 @@ export const JournalProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const setPlatformModeSafe = (m: PlatformMode) => {
     setPlatformMode(m);
-    // На ПК — кабинет с боковым меню только если primary без дневника или староста
-    if (
-      m === 'web' &&
-      (forceStaffCabinet || userHasRole('starosta') || userHasRole('zam_starosta'))
-    ) {
-      setIsAdminViewState(true);
-      setAdminShowHub(false);
-    }
   };
+
+  useEffect(() => {
+    const sync = () => setPlatformMode(preferDesktopUi() ? 'web' : 'tg');
+    sync();
+    window.addEventListener('resize', sync);
+    return () => window.removeEventListener('resize', sync);
+  }, []);
 
   const openAdminSection = (t: AdminTab) => {
     haptic('selection');
@@ -647,7 +646,9 @@ export const JournalProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const bridge = getPlatformBridge();
         bridge.ready();
         bridge.expand();
+        setPlatformMode(preferDesktopUi() ? 'web' : 'tg');
         await ensurePlatformInitData();
+        setPlatformMode(preferDesktopUi() ? 'web' : 'tg');
       } catch {
         // не в Telegram / MAX — игнорируем
       }
@@ -705,7 +706,7 @@ export const JournalProvider: React.FC<{ children: React.ReactNode }> = ({ child
           if (tab && ADMIN_TABS.includes(tab as AdminTab) && ((tab !== 'structure' && tab !== 'disciplines' && tab !== 'stats' && tab !== 'permissions' && tab !== 'pranks' && tab !== 'attSanctions' && tab !== 'teachers') || me.isAdmin) && ((tab !== 'stats' && tab !== 'permissions' && tab !== 'pranks' && tab !== 'attSanctions') || me.isOwner)) {
             setActiveAdminTab(tab as AdminTab);
             setAdminShowHub(false);
-          } else if (forceStaff && !getPlatformBridge().initData && window.innerWidth >= 1024) {
+          } else if (forceStaff && preferDesktopUi()) {
             setAdminShowHub(false);
           } else {
             setAdminShowHub(true);

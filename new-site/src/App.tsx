@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { JournalProvider, useJournal } from './context/JournalContext';
-import { PlatformSwitcher } from './components/common/PlatformSwitcher';
 import { BsodOverlay } from './components/common/BsodOverlay';
 import { MaintenanceOverlay } from './components/common/MaintenanceOverlay';
 import { BetaOverlay } from './components/beta/BetaOverlay';
@@ -129,8 +128,6 @@ const MainLayout: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-canvas text-ink flex flex-col font-sans select-none relative overflow-x-hidden">
-      {/* Top Demo Platform & Role Switcher */}
-      <PlatformSwitcher />
       <OfflineBanner />
       <InstallAppBanner />
 

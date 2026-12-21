@@ -1,4 +1,4 @@
-"""Бот: кампус-инструменты (свободная аудитория, поиск по ауд./преподавателю)."""
+"""Бот: кампус-инструменты (свободная аудитория, поиск по ауд./преподавателю/группе)."""
 from __future__ import annotations
 
 from aiogram import Router, F, types
@@ -6,7 +6,12 @@ from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from app.bot.keyboards import campus_menu_kb, campus_teacher_week_kb
+from app.bot.keyboards import (
+    campus_group_pick_kb,
+    campus_group_week_kb,
+    campus_menu_kb,
+    campus_teacher_week_kb,
+)
 from app.bot.states import CampusSearchSG, FreeRoomSG
 from app.bot.ui import show
 from app.core.config import PAIR_SLOTS
@@ -81,7 +86,7 @@ async def campus_hub(event: types.Message | types.CallbackQuery, state: FSMConte
     await show(
         event,
         "🚪 <b>Кампус</b>\n"
-        "Свободные аудитории, поиск по кабинету и парам преподавателя.",
+        "Свободные аудитории, поиск по кабинету, парам преподавателя и расписанию группы.",
         reply_markup=campus_menu_kb(),
     )
 
@@ -294,3 +299,82 @@ async def camp_teacher_week(call: types.CallbackQuery, state: FSMContext, user: 
         await call.answer("Некорректная неделя", show_alert=True)
         return
     await _show_teacher_week(call, user, query, max(1, week), state)
+
+
+def _campus_groups(user: User | None) -> list[str]:
+    if not user:
+        return []
+    try:
+        return campus.campus_group_names(user)
+    except Exception:
+        return []
+
+
+async def _show_group_week(event, user: User, idx: int, week: int):
+    groups = _campus_groups(user)
+    if idx < 0 or idx >= len(groups):
+        await show(event, "Группа не найдена.", reply_markup=campus_group_pick_kb(groups))
+        return
+    group = groups[idx]
+    async with AsyncSessionLocal() as db:
+        try:
+            data = await campus.group_week_schedule(db, group, week)
+            text = campus.group_week_html(
+                group,
+                week,
+                data.get("days") or {},
+                data.get("monday") or su.iso(su.week_bounds(week)[0]),
+            )
+        except Exception as e:
+            text = f"Ошибка расписания: {e}"
+    await show(event, text, reply_markup=campus_group_week_kb(idx, week))
+
+
+@router.callback_query(F.data == "camp:grp")
+@router.message(Command("groupsch"))
+async def camp_group_start(event: types.Message | types.CallbackQuery, state: FSMContext, user: User | None = None):
+    if not _can_campus(user):
+        if isinstance(event, types.CallbackQuery):
+            await event.answer("Нет доступа", show_alert=True)
+        else:
+            await event.answer("Команда доступна сотрудникам и преподавателям.")
+        return
+    await state.clear()
+    groups = _campus_groups(user)
+    if not groups:
+        await show(event, "Нет доступных групп потока.", reply_markup=campus_menu_kb())
+        return
+    await show(event, "📅 Выберите группу:", reply_markup=campus_group_pick_kb(groups))
+
+
+@router.callback_query(F.data.startswith("camp:gi:"))
+async def camp_group_pick(call: types.CallbackQuery, user: User | None = None):
+    if not _can_campus(user):
+        await call.answer("Нет доступа", show_alert=True)
+        return
+    try:
+        idx = int(call.data.removeprefix("camp:gi:"))
+    except ValueError:
+        await call.answer("Некорректная группа", show_alert=True)
+        return
+    async with AsyncSessionLocal() as db:
+        week = await su.get_current_academic_week(db)
+    await _show_group_week(call, user, idx, week)
+
+
+@router.callback_query(F.data.startswith("camp:gw:"))
+async def camp_group_week(call: types.CallbackQuery, user: User | None = None):
+    if not _can_campus(user):
+        await call.answer("Нет доступа", show_alert=True)
+        return
+    parts = (call.data or "").split(":")
+    if len(parts) != 4:
+        await call.answer("Некорректный запрос", show_alert=True)
+        return
+    try:
+        idx = int(parts[2])
+        week = int(parts[3])
+    except ValueError:
+        await call.answer("Некорректная неделя", show_alert=True)
+        return
+    await _show_group_week(call, user, idx, max(1, week))

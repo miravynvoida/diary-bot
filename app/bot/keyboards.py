@@ -7,6 +7,7 @@ att:{full|late|partial|none}:{iso}; late/partial -> att:t:{pair} / att:ok:{iso};
 adm:* — админ-панель (см. admin/); adm:pull_mb|push_mb (+ :yes) — MIGRATEBASE⇄локально (только OWNER)
 adm:nopairs, adm:nopg:{group} — рассылка «завтра нет пар»
 beta, beta:clk:*, beta:act:*, beta:seed, beta:purge — бета-панель (только при BETA_TEST=on, handlers/beta.py)
+mail, mail:new, mail:in, mail:t:{id}, mail:r:{id}, mail:ch:{ch}, mail:g:{idx}, mail:to:{id}, mail:sub:{id}, mail:send, mail:cancel
 """
 from datetime import date
 
@@ -151,6 +152,7 @@ def campus_menu_kb() -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text="🚪 Свободная аудитория", callback_data="free:start")],
         [InlineKeyboardButton(text="🔎 Поиск по аудитории", callback_data="camp:room")],
         [InlineKeyboardButton(text="👩‍🏫 Пары преподавателя", callback_data="camp:teacher")],
+        [InlineKeyboardButton(text="📅 Расписание группы", callback_data="camp:grp")],
         [InlineKeyboardButton(text="🏠 Главное меню", callback_data="home")],
     ])
 
@@ -193,6 +195,28 @@ def campus_teacher_week_kb(week: int) -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="След. неделя ▶", callback_data=f"camp:tw:{next_w}"),
         ],
         [InlineKeyboardButton(text="◀ Кампус", callback_data="camp")],
+        [InlineKeyboardButton(text="🏠 Главное меню", callback_data="home")],
+    ])
+
+
+def campus_group_pick_kb(groups: list[str]) -> InlineKeyboardMarkup:
+    rows = [
+        [InlineKeyboardButton(text=name, callback_data=f"camp:gi:{idx}")]
+        for idx, name in enumerate(groups[:40])
+    ]
+    rows.append([InlineKeyboardButton(text="◀ Кампус", callback_data="camp")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def campus_group_week_kb(idx: int, week: int) -> InlineKeyboardMarkup:
+    prev_w = max(1, week - 1)
+    next_w = week + 1
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="◀ Пред. неделя", callback_data=f"camp:gw:{idx}:{prev_w}"),
+            InlineKeyboardButton(text="След. неделя ▶", callback_data=f"camp:gw:{idx}:{next_w}"),
+        ],
+        [InlineKeyboardButton(text="◀ Группы", callback_data="camp:grp")],
         [InlineKeyboardButton(text="🏠 Главное меню", callback_data="home")],
     ])
 

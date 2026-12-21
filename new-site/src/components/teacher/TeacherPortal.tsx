@@ -34,6 +34,7 @@ import {
 } from '../../utils/gradeCalculations';
 import { campusApi, type CampusPair, type GroupWeekResult } from '../../api/campus';
 import { formatDateRu } from '../../utils/calendar';
+import { mergeWeekDays } from '../../utils/campusMerge';
 import { ApiError } from '../../api/client';
 import { TOUR_NAV_EVENT } from '../../utils/tourNav';
 
@@ -141,7 +142,12 @@ export const TeacherPortal: React.FC = () => {
         : campusApi.groupWeek(activeGroup, week);
     void req
       .then((r) => {
-        if (!cancelled) setWeekData(r);
+        if (cancelled) return;
+        if (scheduleScope === 'mine') {
+          setWeekData({ ...r, days: mergeWeekDays(r.days) });
+          return;
+        }
+        setWeekData(r);
       })
       .catch((e) => {
         if (!cancelled) {

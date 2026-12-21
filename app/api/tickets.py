@@ -26,8 +26,8 @@ from app.core.identity import is_owner
 from app.core.database import get_db
 from app.core.roles import ROLE_TECH_SUPPORT, roles_of, has_role_sync
 from app.core.security import get_current_user
-from app.models.models import User, Ticket, TicketReply, UserRole
-from app.services import mail_subjects as mail_subj
+from app.models.models import User, Ticket, UserRole
+from app.services import mail_bot, mail_subjects as mail_subj
 from app.services.file_store import attachment_dict, save_upload
 from app.services.tg_files import parse_files
 
@@ -55,6 +55,7 @@ class TicketCreate(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
     teacher_ids: list[int] = Field(default_factory=list)  # recipients for teacher/admin
     files: list[dict] = Field(default_factory=list)
+    group_name: str | None = None  # для преподавателя: группа старосты
 
 
 class TicketReplyIn(BaseModel):
@@ -345,6 +346,7 @@ async def list_mail_recipients(
         ],
         "students": students_out,
         "can_mail_students": can_mail_students,
+        "starosta_groups": mail_bot.starosta_groups_for(user),
     }
 
 
@@ -408,6 +410,7 @@ async def create_ticket(
             category=payload.category,
             teacher_ids=payload.teacher_ids,
             files=payload.files or None,
+            target_group=payload.group_name,
         )
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e)) from e
@@ -425,58 +428,21 @@ async def reply_ticket(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    t = await _load(db, ticket_id)
-    _check_access_sync_raise(await _can_view(db, user, t))
-    ch = _effective_channel(t)
-    is_recipient = user.id in _parse_recipient_ids(t.teacher_ids)
-    tech_ok = await _user_has_tech_inbox(db, user) if ch == "tech" else False
-    can_staff_reply = (
-        t.student_id != user.id
-        and (
-            _is_staff(user)
-            or is_recipient
-            or tech_ok
-            or (ch == "starosta" and user.role in ("starosta", "zam_starosta"))
-        )
-    )
-    if t.status == "closed" and t.student_id != user.id and not can_staff_reply:
-        raise HTTPException(status_code=400, detail="Письмо закрыто. Создайте новое.")
-    if t.status == "closed" and t.student_id == user.id:
-        raise HTTPException(status_code=400, detail="Письмо закрыто. Создайте новое.")
+    from app.services import mail_compose as mc
 
-    staff_reply = t.student_id != user.id
-    # В tech-ответах не светим роль founder — показываем «Техподдержка»
-    author_role = user.role or "student"
-    author_name = _short(user.full_name)
-    if ch == "tech" and staff_reply:
-        author_role = ROLE_TECH_SUPPORT
-        if is_owner(user):
-            author_name = "Техподдержка"
-
-    reply_files = json.dumps(payload.files or [], ensure_ascii=False) if payload.files else "[]"
-    if payload.files:
-        parse_files(reply_files)
-    db.add(
-        TicketReply(
-            ticket_id=t.id,
-            author_id=user.id,
-            author_name=author_name,
-            author_role=author_role,
-            text=payload.text.strip(),
-            files=reply_files,
+    try:
+        result = await mc.reply_mail(
+            db,
+            user=user,
+            ticket_id=ticket_id,
+            text=payload.text,
+            files=payload.files or None,
         )
-    )
-    t.status = "answered" if staff_reply else "open"
-    t.updated_at = datetime.utcnow()
-    await db.commit()
-
-    if staff_reply and t.student:
-        await _notify_user(
-            t.student,
-            f"💬 Ответ на письмо №{t.number or t.id} «{t.subject}»:\n\n{payload.text.strip()}",
-            files_json=reply_files if payload.files else None,
-        )
-    return {"status": "ok", "ticket_status": t.status}
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e)) from e
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return {"status": "ok", "ticket_status": result["status"]}
 
 
 @router.post("/{ticket_id}/status")

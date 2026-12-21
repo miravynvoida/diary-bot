@@ -130,8 +130,10 @@ class TeacherReqSG(StatesGroup):
 class MailSG(StatesGroup):
     """Написать письмо из бота: канал → тема → текст → файлы"""
     channel = State()
+    group = State()
     recipients = State()
     subject = State()
     subject_custom = State()
     body = State()
     files = State()
+    reply = State()

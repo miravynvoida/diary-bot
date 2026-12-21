@@ -13,6 +13,7 @@ import {
   isoFromDate,
   weekOfDate,
 } from '../../utils/calendar';
+import { mergeJointPairs } from '../../utils/campusMerge';
 
 const DAYS_META: { code: 'ПН' | 'ВТ' | 'СР' | 'ЧТ' | 'ПТ' | 'СБ' | 'ВС'; short: string; name: string }[] = [
   { code: 'ПН', short: 'пн', name: 'Понедельник' },
@@ -26,49 +27,6 @@ const DAYS_META: { code: 'ПН' | 'ВТ' | 'СР' | 'ЧТ' | 'ПТ' | 'СБ' | '
 
 function normName(s: string): string {
   return s.trim().toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ');
-}
-
-function mergeSubjects(a: string, b: string): string {
-  const names: string[] = [];
-  for (const src of [a, b]) {
-    for (const part of (src || '').split(' / ')) {
-      const name = part.trim();
-      if (name && !names.includes(name)) names.push(name);
-    }
-  }
-  return names.join(' / ');
-}
-
-function mergeJointPairs(items: CampusPair[]): CampusPair[] {
-  const out: CampusPair[] = [];
-  const index = new Map<string, CampusPair>();
-  for (const p of items) {
-    const room = (p.room || '').trim().toLowerCase().replace(/ё/g, 'е');
-    const dateKey = p.date_iso || p.day;
-    const group = (p.group_name || '').trim();
-    const extraGroups = p.groups?.length ? p.groups : group ? [group] : [];
-    if (!room) {
-      out.push({ ...p, groups: [...extraGroups] });
-      continue;
-    }
-    const key = [dateKey, p.start_time, p.end_time, p.pair_number, room, p.status || 'normal'].join('|');
-    const hit = index.get(key);
-    if (!hit) {
-      const copy: CampusPair = { ...p, groups: [...extraGroups] };
-      index.set(key, copy);
-      out.push(copy);
-      continue;
-    }
-    const groups = hit.groups || [];
-    for (const g of extraGroups) {
-      if (g && !groups.includes(g)) groups.push(g);
-    }
-    groups.sort();
-    hit.groups = groups;
-    hit.group_name = groups.join(', ');
-    hit.subject_name = mergeSubjects(hit.subject_name, p.subject_name);
-  }
-  return out;
 }
 
 function PairCard({ p }: { p: CampusPair }) {

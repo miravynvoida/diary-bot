@@ -384,6 +384,8 @@ class MaxService:
         # Алиасы старого меню
         if p.startswith("max:menu:"):
             p = "max:" + p.removeprefix("max:menu:")
+        if p == "mail" or p.startswith("mail:"):
+            p = "max:" + p
 
         if p in ("max:home", "max:menu"):
             await self.send_linked_welcome(max_id, user, message_id=message_id, callback_id=callback_id)
@@ -530,7 +532,112 @@ class MaxService:
                 return
             if p == "max:camp":
                 from app.services.max_svc.buttons import campus_menu_keyboard
-                await _show("🚪 Кампус\nПоиск пар преподавателя по фамилии.", campus_menu_keyboard())
+                await _show(
+                    "🚪 Кампус\nСвободные аудитории, поиск по кабинету, парам преподавателя и расписанию группы.",
+                    campus_menu_keyboard(),
+                )
+                return
+            if p == "max:camp:free":
+                from app.services.max_svc.buttons import campus_free_pair_keyboard
+                await _show("🚪 Свободная аудитория\nВыберите номер пары:", campus_free_pair_keyboard())
+                return
+            if p.startswith("max:camp:fp:"):
+                from datetime import timedelta
+                from app.services import schedule_utils as su
+                from app.services.max_svc.buttons import campus_free_date_keyboard
+                try:
+                    pair = int(p.removeprefix("max:camp:fp:"))
+                except ValueError:
+                    pair = 1
+                today = su.today_iso()
+                tomorrow = su.iso(su.parse_iso(today) + timedelta(days=1))
+                await _show(
+                    f"Пара {pair}. Какая дата? Можно также прислать дату в формате ДД.ММ.ГГ или ГГГГ-ММ-ДД.",
+                    campus_free_date_keyboard(pair, today, tomorrow),
+                )
+                async with AsyncSessionLocal() as db:
+                    from app.models.models import User as UserModel
+                    row = await db.get(UserModel, user.id)
+                    if row:
+                        import json
+                        expires = (su.now() + timedelta(minutes=15)).isoformat()
+                        row.pending_action = json.dumps(
+                            {"kind": "camp_free_date", "pair": pair, "expires": expires},
+                            ensure_ascii=False,
+                        )[:500]
+                        await db.commit()
+                return
+            if p.startswith("max:camp:fd:"):
+                parts = p.split(":")
+                # max:camp:fd:{pair}:{yyyy-mm-dd}
+                try:
+                    pair = int(parts[3])
+                    day = parts[4]
+                except (IndexError, ValueError):
+                    await _show("Некорректная дата.", back_home_keyboard(back_callback="max:camp", back_text="◀ Кампус"))
+                    return
+                try:
+                    text = await menu_mod.screen_free_rooms(user, day, pair)
+                except Exception as e:
+                    text = f"Не удалось посчитать: {e}"
+                from app.services.max_svc.buttons import campus_menu_keyboard
+                await _show(text, campus_menu_keyboard())
+                return
+            if p == "max:camp:room":
+                async with AsyncSessionLocal() as db:
+                    from app.models.models import User as UserModel
+                    row = await db.get(UserModel, user.id)
+                    if row:
+                        from datetime import timedelta
+                        from app.services import schedule_utils as su
+                        expires = (su.now() + timedelta(minutes=15)).isoformat()
+                        row.pending_action = '{"kind":"camp_room","expires":"%s"}' % expires
+                        await db.commit()
+                await _show(
+                    "🔎 Введите номер или фрагмент аудитории (например 415):",
+                    back_home_keyboard(back_callback="max:camp", back_text="◀ Кампус"),
+                )
+                return
+            if p == "max:camp:grp":
+                from app.services import campus_schedule as campus
+                from app.services.max_svc.buttons import campus_group_pick_keyboard
+                try:
+                    groups = campus.campus_group_names(user)
+                except Exception:
+                    groups = []
+                if not groups:
+                    await _show("Нет доступных групп потока.", campus_menu_keyboard())
+                    return
+                await _show("📅 Выберите группу:", campus_group_pick_keyboard(groups))
+                return
+            if p.startswith("max:camp:gi:"):
+                from app.services import campus_schedule as campus
+                try:
+                    idx = int(p.removeprefix("max:camp:gi:"))
+                    groups = campus.campus_group_names(user)
+                    group = groups[idx]
+                except Exception:
+                    await _show("Группа не найдена.", back_home_keyboard(back_callback="max:camp:grp", back_text="◀ Группы"))
+                    return
+                async with AsyncSessionLocal() as db:
+                    from app.services import schedule_utils as su
+                    week = await su.get_current_academic_week(db)
+                text, board = await menu_mod.screen_group_week(user, group, week)
+                await _show(text, board)
+                return
+            if p.startswith("max:camp:gw:"):
+                from app.services import campus_schedule as campus
+                parts = p.split(":")
+                try:
+                    idx = int(parts[3])
+                    week = max(1, int(parts[4]))
+                    groups = campus.campus_group_names(user)
+                    group = groups[idx]
+                except Exception:
+                    await _show("Некорректный запрос.", back_home_keyboard(back_callback="max:camp:grp", back_text="◀ Группы"))
+                    return
+                text, board = await menu_mod.screen_group_week(user, group, week)
+                await _show(text, board)
                 return
             if p == "max:camp:teacher":
                 async with AsyncSessionLocal() as db:
@@ -574,18 +681,64 @@ class MaxService:
                 text, board = await mail_flow.start_mail(user)
                 await _show(text, board)
                 return
+            if p == "max:mail:new":
+                text, board = await mail_flow.start_new(user)
+                await _show(text, board)
+                return
+            if p == "max:mail:in" or p.startswith("max:mail:in:"):
+                page = 0
+                if p.startswith("max:mail:in:"):
+                    try:
+                        page = max(0, int(p.removeprefix("max:mail:in:")))
+                    except ValueError:
+                        page = 0
+                text, board = await mail_flow.inbox_screen(user, page)
+                await _show(text, board)
+                return
+            if p.startswith("max:mail:t:"):
+                try:
+                    tid = int(p.removeprefix("max:mail:t:"))
+                except ValueError:
+                    await _show("Письмо не найдено.", main_kb(user))
+                    return
+                text, board = await mail_flow.thread_screen(user, tid)
+                await _show(text, board)
+                return
+            if p.startswith("max:mail:r:"):
+                try:
+                    tid = int(p.removeprefix("max:mail:r:"))
+                except ValueError:
+                    await _show("Письмо не найдено.", main_kb(user))
+                    return
+                text, board = await mail_flow.reply_start(user, tid, mid=message_id)
+                await _show(text, board)
+                return
             if p.startswith("max:mail:ch:"):
                 ch = p.removeprefix("max:mail:ch:")
                 text, board = await mail_flow.pick_channel(user, ch)
+                await _show(text, board)
+                return
+            if p.startswith("max:mail:g:"):
+                try:
+                    idx = int(p.removeprefix("max:mail:g:"))
+                except ValueError:
+                    idx = -1
+                text, board = await mail_flow.pick_group(user, idx)
+                await _show(text, board)
+                return
+            if p.startswith("max:mail:to:"):
+                text, board = await mail_flow.pick_recipient(user, p.removeprefix("max:mail:to:"))
                 await _show(text, board)
                 return
             if p.startswith("max:mail:sub:"):
                 rest = p.removeprefix("max:mail:sub:")
                 parts = rest.split(":", 1)
                 if len(parts) == 2:
-                    text, board = await mail_flow.pick_subject(user, parts[0], parts[1])
+                    text, board = await mail_flow.pick_subject(user, parts[0], parts[1], mid=message_id)
                     await _show(text, board)
                     return
+            await _show("Не удалось открыть почту.", mail_flow._home_kb())
+            return
 
         await _show("Откройте дневник кнопкой ниже.", main_kb(user), open_app=True)
 
@@ -660,7 +813,19 @@ class MaxService:
         from app.services.max_svc import mail_flow
         mail_reply = await mail_flow.consume_pending_text(user, text)
         if mail_reply is not None:
-            await self.show(max_id, mail_reply, attachments=main_kb(user))
+            board = mail_reply.get("board")
+            if board is None:
+                board = back_home_keyboard(back_callback="max:mail", back_text="◀ Почта")
+            mid = mail_reply.get("mid")
+            body = mail_reply.get("text") or ""
+            if mail_reply.get("done"):
+                if mid:
+                    await max_api.delete_message(mid)
+                await self.show(max_id, body, attachments=board)
+                return True
+            if mid and await max_api.edit_message(mid, body, attachments=board):
+                return True
+            await self.show(max_id, body, attachments=board)
             return True
 
         pending_reply = await att.consume_pending_text(user, text)
@@ -679,6 +844,52 @@ class MaxService:
                 data = json.loads(raw)
             except Exception:
                 data = {}
+            if data.get("kind") == "camp_room":
+                q = (text or "").strip()
+                if not q:
+                    await self.show(max_id, "Введите номер аудитории.", attachments=main_kb(user))
+                    return True
+                async with AsyncSessionLocal() as db:
+                    from app.models.models import User as UserModel
+                    row = await db.get(UserModel, user.id)
+                    if row:
+                        row.pending_action = None
+                        await db.commit()
+                try:
+                    reply = await menu_mod.screen_room_search(user, q)
+                except Exception as e:
+                    reply = f"Ошибка поиска: {e}"
+                from app.services.max_svc.buttons import campus_menu_keyboard
+                await self.show(max_id, reply, attachments=campus_menu_keyboard())
+                return True
+            if data.get("kind") == "camp_free_date":
+                from datetime import datetime
+                from app.services import schedule_utils as su
+                raw_day = (text or "").strip()
+                day = ""
+                for fmt in ("%Y-%m-%d", "%d.%m.%Y", "%d.%m.%y"):
+                    try:
+                        day = datetime.strptime(raw_day, fmt).date().isoformat()
+                        break
+                    except ValueError:
+                        continue
+                if not day:
+                    await self.show(max_id, "Нужна дата вида 21.12.26 или 2026-12-21.", attachments=main_kb(user))
+                    return True
+                pair = int(data.get("pair") or 1)
+                async with AsyncSessionLocal() as db:
+                    from app.models.models import User as UserModel
+                    row = await db.get(UserModel, user.id)
+                    if row:
+                        row.pending_action = None
+                        await db.commit()
+                try:
+                    reply = await menu_mod.screen_free_rooms(user, day, pair)
+                except Exception as e:
+                    reply = f"Не удалось посчитать: {e}"
+                from app.services.max_svc.buttons import campus_menu_keyboard
+                await self.show(max_id, reply, attachments=campus_menu_keyboard())
+                return True
             if data.get("kind") == "camp_teacher":
                 q = (text or "").strip()
                 if len(q) < 2:

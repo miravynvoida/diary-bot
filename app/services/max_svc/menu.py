@@ -110,6 +110,56 @@ async def screen_search_teacher_week(user: User, query: str, week: int) -> tuple
     return clip_menu(html_to_max_text(text)), kb.teacher_week_keyboard(week, prefix="max:camp:tw")
 
 
+async def screen_group_week(user: User, group: str, week: int) -> tuple[str, list]:
+    from app.services import campus_schedule as campus
+
+    async with AsyncSessionLocal() as session:
+        data = await campus.group_week_schedule(session, group, week)
+    text = campus.group_week_html(
+        group,
+        week,
+        data.get("days") or {},
+        data.get("monday") or su.iso(su.week_bounds(week)[0]),
+    )
+    groups = campus.campus_group_names(user)
+    idx = groups.index(group) if group in groups else 0
+    return clip_menu(html_to_max_text(text)), kb.campus_group_week_keyboard(idx, week)
+
+
+async def screen_free_rooms(user: User, day: str, pair: int) -> str:
+    from app.services import campus_schedule as campus
+
+    async with AsyncSessionLocal() as session:
+        sid = campus.resolve_user_stream_id(user)
+        payload = await campus.free_rooms(session, day, pair, sid)
+    return clip_menu(html_to_max_text(campus.free_rooms_text(payload)))
+
+
+async def screen_room_search(user: User, query: str) -> str:
+    from app.services import campus_schedule as campus
+
+    async with AsyncSessionLocal() as session:
+        sid = campus.resolve_user_stream_id(user)
+        items = await campus.find_by_room(session, query, sid)
+    if not items:
+        return f"🔎 Аудитория «{query}»: ничего не найдено."
+    lines = [f"🔎 Аудитория «{query}» — найдено {len(items)}:", ""]
+    for p in items[:40]:
+        raw_day = p.get("date_iso") or ""
+        day = su.fmt_dmy(raw_day) if raw_day and len(raw_day) == 10 else (p.get("day") or raw_day)
+        week = f" · нед.{p['week_num']}" if p.get("week_num") else ""
+        room = f" · ауд. {p['room']}" if p.get("room") else ""
+        groups = ", ".join(p.get("groups") or [p.get("group_name") or ""])
+        lines.append(
+            f"• {day}{week} · {p.get('pair_number')} пара · {p.get('time_str') or ''}{room}\n"
+            f"  {p.get('subject_name') or '—'} · {groups}\n"
+            f"  {p.get('teacher') or ''}"
+        )
+    if len(items) > 40:
+        lines.append(f"\n…ещё {len(items) - 40}")
+    return clip_menu(html_to_max_text("\n".join(lines)))
+
+
 async def screen_sch_calendar(user: User, year: int, month: int) -> tuple[str, list]:
     _ = user
     text = html_to_max_text(f"🗓 <b>Выбери день</b> ({month:02d}.{year}):")

@@ -219,6 +219,8 @@ async def main():
         r = await c.get("/api/campus/groups/К 1/week", params={"week": 1}, headers=b_teach)
         assert r.status_code == 200 and r.json()["group_name"] == "К 1", r.text
         assert (await c.get("/api/campus/groups/К 1/week", params={"week": 1}, headers=a_teach)).status_code == 403
+        assert (await c.get("/api/campus/groups/Р 26-2/week", params={"week": 1}, headers=a_teach)).status_code == 200
+        assert (await c.get("/api/campus/groups/Р 26-2/week", params={"week": 1}, headers=a_stud)).status_code == 403
 
         # date_iso перекрывает шаблон: сервис occupancy видит занятую A-101
         async with AsyncSessionLocal() as s:
@@ -348,6 +350,25 @@ async def main():
         found = [p for p in r.json()["items"] if p["pair_number"] == 2]
         assert len(found) == 1, found
         assert set(found[0].get("groups") or []) == {"Р 26-1", "Р 26-2"}, found[0]
+
+        merged_rooms = campus.merge_joint_teacher_pairs([
+            {"date_iso": "2026-09-07", "pair_number": 2, "room": "ауд. 404", "group_name": "Р 26-1",
+             "subject_name": "Математика", "teacher": "Иванова Т.А.", "status": "normal"},
+            {"date_iso": "2026-09-07", "pair_number": 2, "room": "404", "group_name": "Р 26-2",
+             "subject_name": "Математика", "teacher": "Иванова Т.А.", "status": "normal",
+             "start_time": "10:15", "end_time": "11:45"},
+        ])
+        assert len(merged_rooms) == 1, merged_rooms
+        assert set(merged_rooms[0].get("groups") or []) == {"Р 26-1", "Р 26-2"}, merged_rooms[0]
+
+        merged_empty = campus.merge_joint_teacher_pairs([
+            {"date_iso": "2026-09-07", "pair_number": 3, "room": "", "group_name": "Р 26-1",
+             "subject_name": "Физика", "teacher": "Иванова Т.А.", "status": "normal"},
+            {"date_iso": "2026-09-07", "pair_number": 3, "room": "", "group_name": "Р 26-2",
+             "subject_name": "Физика", "teacher": "Иванова Т.А.", "status": "normal"},
+        ])
+        assert len(merged_empty) == 1, merged_empty
+        assert set(merged_empty[0].get("groups") or []) == {"Р 26-1", "Р 26-2"}, merged_empty[0]
 
     print("✅ Campus isolation (free/search/teachers/materials) — OK")
 

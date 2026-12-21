@@ -212,7 +212,61 @@ def teacher_week_keyboard(week: int, *, prefix: str = "max:sch:w") -> list:
 def campus_menu_keyboard() -> list:
     from app.services.notify import NotifyButton
     return render_max_keyboard([
+        [NotifyButton(text="🚪 Свободная аудитория", callback="max:camp:free")],
+        [NotifyButton(text="🔎 Поиск по аудитории", callback="max:camp:room")],
         [NotifyButton(text="👩‍🏫 Пары преподавателя", callback="max:camp:teacher")],
+        [NotifyButton(text="📅 Расписание группы", callback="max:camp:grp")],
+        home_row(),
+    ]) or []
+
+
+def campus_free_pair_keyboard() -> list:
+    from app.services.notify import NotifyButton
+    rows = []
+    row = []
+    for n in range(1, 8):
+        row.append(NotifyButton(text=f"{n} пара", callback=f"max:camp:fp:{n}"))
+        if len(row) == 2:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+    rows.append([NotifyButton(text="◀ Кампус", callback="max:camp")])
+    rows.append(home_row())
+    return render_max_keyboard(rows) or []
+
+
+def campus_free_date_keyboard(pair: int, today_iso: str, tomorrow_iso: str) -> list:
+    from app.services.notify import NotifyButton
+    return render_max_keyboard([
+        [NotifyButton(text="Сегодня", callback=f"max:camp:fd:{pair}:{today_iso}")],
+        [NotifyButton(text="Завтра", callback=f"max:camp:fd:{pair}:{tomorrow_iso}")],
+        [NotifyButton(text="◀ Пары", callback="max:camp:free")],
+        home_row(),
+    ]) or []
+
+
+def campus_group_pick_keyboard(groups: list[str]) -> list:
+    from app.services.notify import NotifyButton
+    rows = [
+        [NotifyButton(text=name, callback=f"max:camp:gi:{idx}")]
+        for idx, name in enumerate(groups[:40])
+    ]
+    rows.append([NotifyButton(text="◀ Кампус", callback="max:camp")])
+    rows.append(home_row())
+    return render_max_keyboard(rows) or []
+
+
+def campus_group_week_keyboard(idx: int, week: int) -> list:
+    from app.services.notify import NotifyButton
+    prev_w = max(1, week - 1)
+    next_w = week + 1
+    return render_max_keyboard([
+        [
+            NotifyButton(text="◀ Пред. неделя", callback=f"max:camp:gw:{idx}:{prev_w}"),
+            NotifyButton(text="След. неделя ▶", callback=f"max:camp:gw:{idx}:{next_w}"),
+        ],
+        [NotifyButton(text="◀ Группы", callback="max:camp:grp")],
         home_row(),
     ]) or []
 

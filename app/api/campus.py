@@ -5,8 +5,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.core.groups import can_access_scope, group_exists, is_global_admin
-from app.core.security import get_current_user, resolve_scope
+from app.core.groups import group_exists
+from app.core.security import get_current_user
 from app.models.models import User
 from app.services import campus_schedule as campus
 from app.services import schedule_utils as su
@@ -108,13 +108,10 @@ async def group_week(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    target = resolve_scope(user, group_name)
-    if not group_exists(target) and not is_global_admin(user):
-        # resolve_scope мог оставить shared tag — для недели нужна конкретная группа
-        raise HTTPException(status_code=400, detail="Укажите конкретную группу")
+    target = (group_name or "").strip()
     if not group_exists(target):
-        raise HTTPException(status_code=400, detail="Неизвестная группа")
-    if not can_access_scope(user, target):
+        raise HTTPException(status_code=400, detail="Укажите конкретную группу")
+    if not campus.can_view_campus_group(user, target):
         raise HTTPException(status_code=403, detail="Нет доступа к группе")
     wn = week if week is not None else await su.get_current_academic_week(db)
     return await campus.group_week_schedule(db, target, wn)

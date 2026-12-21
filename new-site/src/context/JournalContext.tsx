@@ -247,6 +247,7 @@ interface JournalContextType {
     message: string;
     teacherIds?: number[];
     files?: import('../types').TicketAttachment[];
+    groupName?: string;
   }) => Promise<{ id: number; number: number } | null>;
   replyToTicket: (
     ticketId: number,
@@ -1411,6 +1412,7 @@ export const JournalProvider: React.FC<{ children: React.ReactNode }> = ({ child
     message: string;
     teacherIds?: number[];
     files?: import('../types').TicketAttachment[];
+    groupName?: string;
   }): Promise<{ id: number; number: number } | null> => {
     let created: { id: number; number: number } | null = null;
     const ok = await attempt(async () => {
@@ -1422,6 +1424,7 @@ export const JournalProvider: React.FC<{ children: React.ReactNode }> = ({ child
         message: input.message.trim(),
         teacherIds: input.teacherIds,
         files: input.files,
+        groupName: input.groupName,
       });
     });
     if (!ok) return null;

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
   BookmarkPlus,
@@ -17,6 +17,7 @@ import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorker;
 
 type PdfDoc = Awaited<ReturnType<typeof pdfjs.getDocument>['promise']>;
+type RenderTask = { cancel: () => void; promise: Promise<void> };
 
 type BookmarkItem = { page: number; label: string };
 
@@ -44,6 +45,105 @@ function loadBookmarks(path: string, title: string): BookmarkItem[] {
   }
 }
 
+const PdfPageCanvas: React.FC<{
+  doc: PdfDoc;
+  pageNumber: number;
+  scale: number;
+  onVisible: (page: number) => void;
+}> = ({ doc, pageNumber, scale, onVisible }) => {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const taskRef = useRef<RenderTask | null>(null);
+  const [inView, setInView] = useState(pageNumber <= 2);
+  const [failed, setFailed] = useState<string | null>(null);
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const root = el.closest('[data-pdf-scroll]');
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            setInView(true);
+            onVisible(pageNumber);
+          }
+        }
+      },
+      { root: root instanceof Element ? root : null, rootMargin: '600px 0px', threshold: 0.01 },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [onVisible, pageNumber]);
+
+  useEffect(() => {
+    if (!inView) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    let cancelled = false;
+
+    const run = async () => {
+      try {
+        const prev = taskRef.current;
+        if (prev) {
+          try {
+            prev.cancel();
+          } catch {
+            /* ignore */
+          }
+          try {
+            await prev.promise;
+          } catch {
+            /* cancelled */
+          }
+        }
+        if (cancelled) return;
+        const pdfPage = await doc.getPage(pageNumber);
+        if (cancelled) return;
+        const viewport = pdfPage.getViewport({ scale });
+        const ctx = canvas.getContext('2d', { alpha: false });
+        if (!ctx) throw new Error('canvas');
+        const ratio = Math.min(window.devicePixelRatio || 1, 2.5);
+        canvas.width = Math.max(1, Math.floor(viewport.width * ratio));
+        canvas.height = Math.max(1, Math.floor(viewport.height * ratio));
+        canvas.style.width = `${Math.floor(viewport.width)}px`;
+        canvas.style.height = `${Math.floor(viewport.height)}px`;
+        canvas.style.maxWidth = '100%';
+        const transform = ratio === 1 ? undefined : [ratio, 0, 0, ratio, 0, 0];
+        const task = pdfPage.render({
+          canvas,
+          canvasContext: ctx,
+          viewport,
+          transform,
+        });
+        taskRef.current = task;
+        await task.promise;
+        if (!cancelled) setFailed(null);
+      } catch (e) {
+        const name = (e as { name?: string } | null)?.name || '';
+        if (cancelled || name === 'RenderingCancelledException') return;
+        setFailed(`Не удалось отрисовать стр. ${pageNumber}`);
+      }
+    };
+    void run();
+    return () => {
+      cancelled = true;
+      try {
+        taskRef.current?.cancel();
+      } catch {
+        /* ignore */
+      }
+    };
+  }, [doc, inView, pageNumber, scale]);
+
+  return (
+    <div ref={wrapRef} data-pdf-page={pageNumber} className="flex flex-col items-center py-2">
+      {failed ? <div className="text-xs text-rose-300 mb-2">{failed}</div> : null}
+      <canvas ref={canvasRef} className="bg-white shadow-lg max-w-full" />
+    </div>
+  );
+};
+
 /** Просмотр PDF в мини-приложении через canvas (iframe в WebView часто даёт белый экран). */
 export const PdfViewerModal: React.FC<{
   open: boolean;
@@ -62,8 +162,7 @@ export const PdfViewerModal: React.FC<{
   const [doc, setDoc] = useState<PdfDoc | null>(null);
   const [bookmarks, setBookmarks] = useState<BookmarkItem[]>([]);
   const [marksOpen, setMarksOpen] = useState(false);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const renderTask = useRef<{ cancel: () => void } | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open || !path) {
@@ -134,7 +233,8 @@ export const PdfViewerModal: React.FC<{
   useEffect(() => {
     if (!open || !bytes || !isPdf) return;
     let alive = true;
-    const task = pdfjs.getDocument({ data: new Uint8Array(bytes.slice(0)) });
+    const copy = bytes.slice(0);
+    const task = pdfjs.getDocument({ data: new Uint8Array(copy) });
     task.promise
       .then((pdf) => {
         if (!alive) {
@@ -154,53 +254,25 @@ export const PdfViewerModal: React.FC<{
     };
   }, [open, bytes, isPdf]);
 
-  useEffect(() => {
-    if (!doc || !canvasRef.current) return;
-    let cancelled = false;
-    const canvas = canvasRef.current;
-    const run = async () => {
-      try {
-        renderTask.current?.cancel();
-      } catch {
-        /* ignore */
-      }
-      const pdfPage = await doc.getPage(page);
-      if (cancelled) return;
-      const viewport = pdfPage.getViewport({ scale });
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-      const ratio = window.devicePixelRatio || 1;
-      canvas.width = Math.floor(viewport.width * ratio);
-      canvas.height = Math.floor(viewport.height * ratio);
-      canvas.style.width = `${Math.floor(viewport.width)}px`;
-      canvas.style.maxWidth = '100%';
-      canvas.style.height = 'auto';
-      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-      const task = pdfPage.render({ canvas, canvasContext: ctx, viewport });
-      renderTask.current = task;
-      try {
-        await task.promise;
-      } catch {
-        /* cancelled */
-      }
-    };
-    void run();
-    return () => {
-      cancelled = true;
-      try {
-        renderTask.current?.cancel();
-      } catch {
-        /* ignore */
-      }
-    };
-  }, [doc, page, scale]);
-
   const persistMarks = (next: BookmarkItem[]) => {
     setBookmarks(next);
     if (path) localStorage.setItem(bookmarkKey(path, title), JSON.stringify(next));
   };
 
   const marked = useMemo(() => bookmarks.some((b) => b.page === page), [bookmarks, page]);
+
+  const scrollToPage = useCallback((n: number) => {
+    const root = scrollRef.current;
+    const target = root?.querySelector(`[data-pdf-page="${n}"]`);
+    if (target instanceof HTMLElement) {
+      target.scrollIntoView({ block: 'start' });
+    }
+    setPage(n);
+  }, []);
+
+  const onVisible = useCallback((n: number) => {
+    setPage(n);
+  }, []);
 
   if (!open) return null;
 
@@ -258,7 +330,7 @@ export const PdfViewerModal: React.FC<{
           <button
             type="button"
             disabled={page <= 1}
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            onClick={() => scrollToPage(Math.max(1, page - 1))}
             className="h-8 w-8 rounded-lg surface-elevated flex items-center justify-center text-ink-3 disabled:opacity-30 cursor-pointer"
             aria-label="Предыдущая страница"
           >
@@ -271,7 +343,7 @@ export const PdfViewerModal: React.FC<{
             value={page}
             onChange={(e) => {
               const n = Number(e.target.value);
-              if (Number.isFinite(n)) setPage(Math.min(pages || 1, Math.max(1, Math.round(n))));
+              if (Number.isFinite(n)) scrollToPage(Math.min(pages || 1, Math.max(1, Math.round(n))));
             }}
             className="w-14 h-8 text-center text-xs rounded-lg input-calm font-mono"
           />
@@ -279,7 +351,7 @@ export const PdfViewerModal: React.FC<{
           <button
             type="button"
             disabled={!pages || page >= pages}
-            onClick={() => setPage((p) => Math.min(pages, p + 1))}
+            onClick={() => scrollToPage(Math.min(pages, page + 1))}
             className="h-8 w-8 rounded-lg surface-elevated flex items-center justify-center text-ink-3 disabled:opacity-30 cursor-pointer"
             aria-label="Следующая страница"
           >
@@ -329,7 +401,7 @@ export const PdfViewerModal: React.FC<{
                   key={`${b.page}-${b.label}`}
                   type="button"
                   onClick={() => {
-                    setPage(b.page);
+                    scrollToPage(b.page);
                     setMarksOpen(false);
                   }}
                   className="h-7 px-2.5 rounded-lg surface-elevated text-[11px] text-ink-3 cursor-pointer"
@@ -342,7 +414,7 @@ export const PdfViewerModal: React.FC<{
         </div>
       )}
 
-      <div className="flex-1 min-h-0 relative bg-inset overflow-auto">
+      <div ref={scrollRef} data-pdf-scroll className="flex-1 min-h-0 relative bg-inset overflow-auto">
         {busy && (
           <div className="absolute inset-0 flex items-center justify-center text-ink-5 gap-2 text-xs">
             <Loader2 size={16} className="animate-spin" />
@@ -359,9 +431,22 @@ export const PdfViewerModal: React.FC<{
             <div className="h-full overflow-auto flex items-start justify-center p-3">
               <img src={src} alt={title} className="max-w-full h-auto rounded-lg" />
             </div>
+          ) : isPdf && doc && pages ? (
+            <div className="min-h-full px-3 py-2">
+              {Array.from({ length: pages }, (_, i) => (
+                <PdfPageCanvas
+                  key={`${pages}-${i + 1}`}
+                  doc={doc}
+                  pageNumber={i + 1}
+                  scale={scale}
+                  onVisible={onVisible}
+                />
+              ))}
+            </div>
           ) : isPdf ? (
-            <div className="min-h-full flex justify-center p-3">
-              <canvas ref={canvasRef} className="bg-white shadow-lg max-w-full" />
+            <div className="h-full flex items-center justify-center text-ink-5 gap-2 text-xs">
+              <Loader2 size={16} className="animate-spin" />
+              Разбор PDF…
             </div>
           ) : (
             <div className="h-full flex flex-col items-center justify-center gap-3 px-6 text-center">

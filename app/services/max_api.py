@@ -319,6 +319,27 @@ async def edit_message(
         return False
 
 
+async def delete_message(message_id: str) -> bool:
+    """DELETE /messages?message_id= — убрать сообщение бота в диалоге."""
+    if not enabled() or not message_id:
+        return False
+    try:
+        client = await _http()
+        r = await client.delete(
+            f"{MAX_API_BASE}/messages",
+            params={"message_id": message_id},
+            headers=_headers(),
+            timeout=15,
+        )
+        if r.status_code < 400:
+            return True
+        logger.info("max delete rejected: %s %s", r.status_code, r.text[:200])
+        return False
+    except Exception as e:  # noqa: BLE001
+        logger.info("max delete failed: %r", e)
+        return False
+
+
 async def send_text(user_id: int, text: str, *, open_app: bool = False) -> bool:
     """Личное сообщение. open_app — кнопка мини-приложения (нужен MAX_BOT_USERNAME) или link."""
     atts = None

@@ -24,6 +24,7 @@ from app.models.models import ScheduleItem, SystemSetting, User
 from app.services import schedule_utils as su
 
 _EMPTY_ROOM = re.compile(r"^[\s\-—–./]*$")
+_ROOM_PREFIX_RE = re.compile(r"^(?:ауд(?:итория)?\.?|каб(?:инет)?\.?|room)\s*", re.IGNORECASE)
 
 
 def norm_room(s: str | None) -> str:
@@ -35,7 +36,8 @@ def norm_room(s: str | None) -> str:
     for alias in ("спортивный зал", "спортзал", "с/зал", "с/з", "сз"):
         if key == alias:
             return "с/зал"
-    return key
+    key = _ROOM_PREFIX_RE.sub("", key).strip(" .")
+    return re.sub(r"\s+", "", key)
 
 
 def display_room(s: str | None) -> str:
@@ -260,15 +262,21 @@ def lesson_belongs_to_teacher(lesson: ScheduleItem, aliases: list[str], subject_
 
 
 def _joint_pair_key(raw: dict) -> tuple | None:
-    """Ключ склейки: одна дата, одно время, одна аудитория. Без аудитории не склеиваем."""
-    room = norm_room(raw.get("room"))
-    if not room:
-        return None
+    """Ключ склейки: одна дата, один номер пары, одна аудитория.
+
+    Если аудитория не указана — склеиваем по преподавателю и номеру пары:
+    совместная лекция двух групп часто записана без кабинета.
+    """
     date_key = raw.get("date_iso") or f"{raw.get('week_num') or ''}|{raw.get('day') or ''}"
-    start = (raw.get("start_time") or "").strip()
-    end = (raw.get("end_time") or "").strip()
     pair_no = raw.get("pair_number")
-    return (date_key, start, end, pair_no, room, raw.get("status") or "normal")
+    status = raw.get("status") or "normal"
+    room = norm_room(raw.get("room"))
+    if room:
+        return ("room", date_key, pair_no, room, status)
+    teacher = " ".join((raw.get("teacher") or "").casefold().replace("ё", "е").split())
+    if teacher and pair_no:
+        return ("teacher", date_key, pair_no, teacher, status)
+    return None
 
 
 def _merge_subjects(hit: dict, raw: dict) -> None:
@@ -310,6 +318,8 @@ def merge_joint_teacher_pairs(pairs: list[dict]) -> list[dict]:
         groups.sort()
         hit["group_name"] = ", ".join(groups)
         _merge_subjects(hit, raw)
+        if not (hit.get("room") or "").strip() and (raw.get("room") or "").strip():
+            hit["room"] = raw.get("room")
     return merged
 
 
@@ -597,6 +607,72 @@ def teacher_week_html(title: str, week: int, days_map: dict[str, list[dict]], mo
         else:
             for p in pairs:
                 lines.append(teacher_pair_line_html(p))
+        lines.append("")
+    return "\n".join(lines).strip()
+
+
+def campus_group_names(user: User) -> list[str]:
+    """Группы потока, чьё расписание можно открыть из кампуса."""
+    from app.core.groups import all_group_names, group_exists, groups_of_stream, is_global_admin
+
+    if is_global_admin(user):
+        return [g for g in all_group_names() if group_exists(g)]
+    sid = resolve_user_stream_id(user)
+    return [g for g in groups_of_stream(sid) if group_exists(g)]
+
+
+_CAMPUS_VIEW_ROLES = frozenset({
+    "teacher", "curator", "admin", "uch_otdel", "director", "founder",
+    "starosta", "zam_starosta",
+})
+
+
+def can_view_campus_group(user: User, group: str) -> bool:
+    from app.core.groups import (
+        _has_teacher_role,
+        can_access_scope,
+        group_exists,
+        is_curator_user,
+        is_global_admin,
+        stream_id_of,
+    )
+
+    if not group or not group_exists(group):
+        return False
+    if is_global_admin(user) or can_access_scope(user, group):
+        return True
+    role = (getattr(user, "role", None) or "").strip()
+    staff = role in _CAMPUS_VIEW_ROLES or _has_teacher_role(user) or is_curator_user(user)
+    if not staff:
+        return False
+    try:
+        return stream_id_of(group) == resolve_user_stream_id(user)
+    except (PermissionError, ValueError):
+        return False
+
+
+def group_week_html(group: str, week: int, days_map: dict[str, list[dict]], monday_iso: str) -> str:
+    monday = su.parse_iso(monday_iso)
+    sunday = su.iso(monday + timedelta(days=6))
+    lines = [
+        f"📅 <b>{su.esc(group)}</b>",
+        f"Неделя {week} · {su.fmt_dmy(monday_iso)} — {su.fmt_dmy(sunday)}",
+        "",
+    ]
+    for i, code in enumerate(WEEK_DAY_CODES):
+        day_iso = su.iso(monday + timedelta(days=i))
+        pairs = days_map.get(code) or []
+        lines.append(f"<b>{DAY_FULL[code]} · {su.fmt_dmy(day_iso)}</b>")
+        if not pairs:
+            lines.append("Пар нет")
+        else:
+            for p in pairs:
+                room = f" · ауд. {su.esc(p.get('room') or '')}" if p.get("room") else ""
+                teacher = f" · {su.esc(p.get('teacher') or '')}" if p.get("teacher") else ""
+                lines.append(
+                    f"• <b>{p.get('pair_number')} пара</b> ({su.esc(p.get('time_str') or '')}){room}\n"
+                    f"  {su.esc(p.get('subject_name') or '—')}{teacher}"
+                )
         lines.append("")
     return "\n".join(lines).strip()
 

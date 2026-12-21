@@ -155,6 +155,7 @@ export const TicketsSec: React.FC = () => {
                 message: input.message,
                 teacherIds: input.teacherIds,
                 files: input.files,
+                groupName: input.groupName,
               });
               if (created) {
                 setComposing(false);

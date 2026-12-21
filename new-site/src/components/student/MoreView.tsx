@@ -418,6 +418,7 @@ export const MoreView: React.FC<MoreViewProps> = ({ onOpenNewsArchive }) => {
                     message: input.message,
                     teacherIds: input.teacherIds,
                     files: input.files,
+                    groupName: input.groupName,
                   });
                   if (!created) return false;
                   setActiveTicketId(created.id);

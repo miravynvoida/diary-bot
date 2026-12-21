@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Calendar, Copy, DoorOpen, Search } from 'lucide-react';
-import { campusApi, type CampusPair, type FreeRoomsResult } from '../../api/campus';
+import { campusApi, type CampusPair, type FreeRoomsResult, type GroupWeekResult } from '../../api/campus';
 import { ApiError } from '../../api/client';
 import { useJournal } from '../../context/JournalContext';
 import { SiteSelect } from '../common/SiteSelect';
@@ -44,7 +44,7 @@ function PairList({ items }: { items: CampusPair[] }) {
 
 /** Поиск по аудитории, свободные аудитории, пары преподавателя. */
 export const TeacherCampusTools: React.FC = () => {
-  const { activeGroup, showToast, haptic } = useJournal();
+  const { activeGroup, allowedGroups, showToast, haptic } = useJournal();
   const [roomQ, setRoomQ] = useState('');
   const [roomItems, setRoomItems] = useState<CampusPair[]>([]);
   const [freePair, setFreePair] = useState(1);
@@ -52,6 +52,8 @@ export const TeacherCampusTools: React.FC = () => {
   const [calOpen, setCalOpen] = useState(false);
   const [freeRes, setFreeRes] = useState<FreeRoomsResult | null>(null);
   const [busy, setBusy] = useState(false);
+  const [viewGroup, setViewGroup] = useState('');
+  const [groupWeek, setGroupWeek] = useState<GroupWeekResult | null>(null);
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -71,7 +73,7 @@ export const TeacherCampusTools: React.FC = () => {
   return (
     <div className="space-y-4">
       <div className="text-xs text-ink-5 px-1">
-        Кампус · свободные аудитории, поиск по кабинету и парам преподавателя
+        Кампус · свободные аудитории, поиск по кабинету, парам преподавателя и расписанию группы
         {activeGroup ? ` · ${activeGroup}` : ''}
       </div>
       <div className="surface rounded-2xl p-4 space-y-3">
@@ -172,6 +174,62 @@ export const TeacherCampusTools: React.FC = () => {
       <div className="surface rounded-2xl p-4 space-y-3">
         <div className="text-sm font-semibold text-ink">Пары преподавателя</div>
         <TeacherFinder group={activeGroup} />
+      </div>
+
+      <div className="surface rounded-2xl p-4 space-y-3">
+        <div className="text-sm font-semibold text-ink">Расписание группы</div>
+        <div className="flex gap-2">
+          <div className="flex-1">
+            <SiteSelect
+              value={viewGroup || activeGroup || allowedGroups[0] || ''}
+              onChange={setViewGroup}
+              options={(allowedGroups.length ? allowedGroups : activeGroup ? [activeGroup] : []).map((g) => ({
+                value: g,
+                label: g,
+              }))}
+            />
+          </div>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                const g = viewGroup || activeGroup || allowedGroups[0];
+                if (!g) throw new Error('Нет группы');
+                setGroupWeek(await campusApi.groupWeek(g));
+              })
+            }
+            className="h-9 px-3 rounded-xl bg-inverse text-on-inverse text-xs font-semibold cursor-pointer disabled:opacity-50"
+          >
+            Показать
+          </button>
+        </div>
+        {groupWeek && (
+          <div className="space-y-2">
+            <div className="text-[11px] text-ink-5">
+              {groupWeek.group_name} · неделя {groupWeek.week} · {formatDateRu(groupWeek.monday)} — {formatDateRu(groupWeek.sunday)}
+            </div>
+            {(['ПН', 'ВТ', 'СР', 'ЧТ', 'ПТ', 'СБ'] as const).map((code) => {
+              const pairs = groupWeek.days[code] || [];
+              return (
+                <div key={code} className="surface-inset rounded-xl p-3">
+                  <div className="text-[11px] font-semibold text-ink-4 mb-1">{code}</div>
+                  {pairs.length === 0 ? (
+                    <div className="text-xs text-ink-6">Пар нет</div>
+                  ) : (
+                    pairs.map((p) => (
+                      <div key={`${p.id}-${p.pair_number}`} className="text-xs text-ink py-1">
+                        {p.pair_number} пара · {p.time_str}
+                        {p.room ? ` · ауд. ${p.room}` : ''} · {p.subject_name}
+                        {p.teacher ? ` · ${p.teacher}` : ''}
+                      </div>
+                    ))
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       <CalendarModal

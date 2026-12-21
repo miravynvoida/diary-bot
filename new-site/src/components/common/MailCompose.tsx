@@ -19,6 +19,7 @@ export type MailComposeSubmit = {
   message: string;
   teacherIds?: number[];
   files?: BroadcastAttachment[];
+  groupName?: string;
 };
 
 interface MailComposeProps {
@@ -50,6 +51,8 @@ export const MailCompose: React.FC<MailComposeProps> = ({ onSubmit, onCancel }) 
   const [teacherQuery, setTeacherQuery] = useState('');
   const [studentQuery, setStudentQuery] = useState('');
   const [studentGroup, setStudentGroup] = useState('');
+  const [starostaGroups, setStarostaGroups] = useState<string[]>([]);
+  const [starostaGroup, setStarostaGroup] = useState('');
   const [files, setFiles] = useState<BroadcastAttachment[]>([]);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -62,12 +65,17 @@ export const MailCompose: React.FC<MailComposeProps> = ({ onSubmit, onCancel }) 
         setAdminStaff(r.adminStaff.map((a) => ({ id: a.id, fullName: a.fullName })));
         setStudents(r.students || []);
         setCanMailStudents(Boolean(r.canMailStudents));
+        const groups = r.starostaGroups || [];
+        setStarostaGroups(groups);
+        setStarostaGroup(groups.length === 1 ? groups[0] : '');
       })
       .catch(() => {
         setTeachers([]);
         setAdminStaff([]);
         setStudents([]);
         setCanMailStudents(false);
+        setStarostaGroups([]);
+        setStarostaGroup('');
       });
   }, []);
 
@@ -122,7 +130,7 @@ export const MailCompose: React.FC<MailComposeProps> = ({ onSubmit, onCancel }) 
   const canSend =
     subjectReady &&
     message.trim().length > 0 &&
-    (channel === 'starosta' ||
+    ((channel === 'starosta' && (starostaGroups.length <= 1 || Boolean(starostaGroup))) ||
       channel === 'tech' ||
       (channel === 'teacher' && selectedTeacherIds.length > 0) ||
       (channel === 'student' && selectedStudentIds.length > 0) ||
@@ -166,6 +174,7 @@ export const MailCompose: React.FC<MailComposeProps> = ({ onSubmit, onCancel }) 
       message: message.trim(),
       teacherIds,
       files,
+      groupName: channel === 'starosta' ? starostaGroup || starostaGroups[0] : undefined,
     });
     setBusy(false);
     if (ok) {
@@ -208,6 +217,18 @@ export const MailCompose: React.FC<MailComposeProps> = ({ onSubmit, onCancel }) 
           ))}
         </div>
       </div>
+
+      {channel === 'starosta' && starostaGroups.length > 1 && (
+        <div>
+          <label className="text-[11px] text-ink-5 block mb-1.5">Староста какой группы</label>
+          <SiteSelect
+            value={starostaGroup}
+            onChange={setStarostaGroup}
+            placeholder="Выберите группу"
+            options={starostaGroups.map((g) => ({ value: g, label: g }))}
+          />
+        </div>
+      )}
 
       {channel === 'admin' && (
         <div>

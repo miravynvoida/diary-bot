@@ -1974,12 +1974,14 @@ export async function fetchMailRecipients(): Promise<{
   adminStaff: { id: number; fullName: string; groupName: string; role: string }[];
   students: { id: number; fullName: string; groupName: string; role: string }[];
   canMailStudents: boolean;
+  starostaGroups: string[];
 }> {
   const r = await apiFetch<{
     teachers: { id: number; full_name: string; group_name: string }[];
     admin_staff?: { id: number; full_name: string; group_name: string; role?: string }[];
     students?: { id: number; full_name: string; group_name: string; role?: string }[];
     can_mail_students?: boolean;
+    starosta_groups?: string[];
   }>('/api/tickets/recipients');
   return {
     teachers: (r.teachers || []).map((t) => ({
@@ -2000,6 +2002,7 @@ export async function fetchMailRecipients(): Promise<{
       role: s.role || 'student',
     })),
     canMailStudents: Boolean(r.can_mail_students),
+    starostaGroups: r.starosta_groups || [],
   };
 }
 
@@ -2034,6 +2037,7 @@ export async function createTicketApi(input: {
   message: string;
   teacherIds?: number[];
   files?: BroadcastAttachment[];
+  groupName?: string;
 }): Promise<{ id: number; number: number }> {
   const res = await apiFetch<{ id: number; number?: number }>('/api/tickets', {
     method: 'POST',
@@ -2045,6 +2049,7 @@ export async function createTicketApi(input: {
       message: input.message,
       teacher_ids: input.teacherIds || [],
       files: input.files || [],
+      group_name: input.groupName || null,
     },
   });
   return { id: res.id, number: res.number ?? res.id };

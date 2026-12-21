@@ -66,13 +66,34 @@ async def create_mail(
     category: str = "other",
     teacher_ids: list[int] | None = None,
     files: list[dict] | None = None,
+    target_group: str | None = None,
 ) -> dict[str, Any]:
     """Создать письмо. Raises ValueError/PermissionError."""
     from app.core.role_defs import codes_with_mail_inbox
 
     raw_ch = channel if channel in CHANNELS else "starosta"
     ch = "starosta" if raw_ch == "group" else raw_ch
-    group = user.group_name if group_exists(user.group_name) else default_group_for(user)
+    own_group = user.group_name if group_exists(user.group_name) else None
+    group = own_group or default_group_for(user)
+    picked = (target_group or "").strip()
+    if picked:
+        if not group_exists(picked):
+            raise ValueError("Укажите группу старосты")
+        staff = (user.role or "") in {
+            "teacher", "curator", "admin", "uch_otdel", "director", "founder",
+            "starosta", "zam_starosta",
+        } or is_global_admin(user)
+        if own_group and own_group != picked and not staff:
+            raise PermissionError("Можно писать только старосте своей группы")
+        if staff:
+            sid = user_stream_id(user)
+            if sid is not None and stream_id_of(picked) != sid and not is_global_admin(user):
+                raise PermissionError("Группа из другого потока")
+        group = picked
+    elif ch == "starosta" and not own_group:
+        raise ValueError("Выберите группу старосты")
+    if ch == "starosta" and not group_exists(group or ""):
+        raise ValueError("Выберите группу старосты")
     if not group:
         raise ValueError("Не удалось определить вашу группу")
     if not await feature_enabled(db, "tickets", group):
@@ -218,8 +239,132 @@ async def create_mail(
             continue
         seen.add(r.id)
         try:
-            await notify_user(r, notice, files_json=files_for_notify)
+            await notify_user(
+                r,
+                notice,
+                files_json=files_for_notify,
+                buttons=mail_notice_buttons(t.id),
+            )
         except Exception as e:  # noqa: BLE001
             logger.info("mail notify failed: %r", e)
 
     return {"id": t.id, "number": t.number, "channel": ch, "group": group, "subject": t.subject}
+
+
+def mail_notice_buttons(ticket_id: int) -> list[list]:
+    from app.services.notify import NotifyButton
+
+    return [[
+        NotifyButton(text="📂 Открыть", callback=f"mail:t:{ticket_id}"),
+        NotifyButton(text="↩️ Ответить", callback=f"mail:r:{ticket_id}"),
+    ]]
+
+
+async def reply_mail(
+    db: AsyncSession,
+    *,
+    user: User,
+    ticket_id: int,
+    text: str,
+    files: list[dict] | None = None,
+) -> dict[str, Any]:
+    """Ответ в существующее письмо. Raises ValueError/PermissionError."""
+    from datetime import datetime
+
+    from sqlalchemy.orm import selectinload
+
+    from app.api.tickets import _can_view, _effective_channel, _is_staff, _parse_recipient_ids, _user_has_tech_inbox
+    from app.core.identity import is_owner
+    from app.core.roles import ROLE_TECH_SUPPORT
+
+    body = (text or "").strip()
+    if not body:
+        raise ValueError("Пустое сообщение")
+    t = (
+        await db.execute(
+            select(Ticket)
+            .where(Ticket.id == ticket_id)
+            .options(selectinload(Ticket.replies), selectinload(Ticket.student))
+        )
+    ).scalar_one_or_none()
+    if not t:
+        raise ValueError("Письмо не найдено")
+    if not await _can_view(db, user, t):
+        raise PermissionError("Нет доступа к этому письму")
+    ch = _effective_channel(t)
+    is_recipient = user.id in _parse_recipient_ids(t.teacher_ids)
+    tech_ok = await _user_has_tech_inbox(db, user) if ch == "tech" else False
+    can_staff_reply = (
+        t.student_id != user.id
+        and (
+            _is_staff(user)
+            or is_recipient
+            or tech_ok
+            or (ch == "starosta" and user.role in ("starosta", "zam_starosta"))
+        )
+    )
+    if t.status == "closed":
+        raise ValueError("Письмо закрыто. Создайте новое.")
+    if t.student_id != user.id and not can_staff_reply:
+        raise PermissionError("Нельзя ответить на это письмо")
+
+    staff_reply = t.student_id != user.id
+    author_role = user.role or "student"
+    author_name = _short(user.full_name)
+    if ch == "tech" and staff_reply:
+        author_role = ROLE_TECH_SUPPORT
+        if is_owner(user):
+            author_name = "Техподдержка"
+
+    files_json = json.dumps(files or [], ensure_ascii=False) if files else "[]"
+    if files:
+        parse_files(files_json)
+    db.add(
+        TicketReply(
+            ticket_id=t.id,
+            author_id=user.id,
+            author_name=author_name,
+            author_role=author_role,
+            text=body[:4000],
+            files=files_json,
+        )
+    )
+    t.status = "answered" if staff_reply else "open"
+    t.updated_at = datetime.utcnow()
+    await db.commit()
+
+    notice_targets: list[User] = []
+    if staff_reply and t.student:
+        notice_targets.append(t.student)
+    elif not staff_reply:
+        if ch == "starosta":
+            staff = (
+                await db.execute(
+                    select(User).where(
+                        User.role.in_(("starosta", "zam_starosta")),
+                        User.group_name == t.group_name,
+                    )
+                )
+            ).scalars().all()
+            notice_targets.extend(staff)
+        elif t.teacher_ids:
+            ids = _parse_recipient_ids(t.teacher_ids)
+            if ids:
+                notice_targets.extend(
+                    (await db.execute(select(User).where(User.id.in_(ids)))).scalars().all()
+                )
+    seen: set[int] = {user.id}
+    for r in notice_targets:
+        if r.id in seen:
+            continue
+        seen.add(r.id)
+        try:
+            await notify_user(
+                r,
+                f"💬 Ответ на письмо №{t.number or t.id} «{t.subject}»:\n\n{body[:1500]}",
+                files_json=files_json if files else None,
+                buttons=mail_notice_buttons(t.id),
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.info("mail reply notify failed: %r", e)
+    return {"id": t.id, "number": t.number or t.id, "status": t.status}

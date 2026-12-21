@@ -19,8 +19,8 @@ from datetime import datetime
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.groups import can_access_scope, group_exists
-from app.core.identity import RateLimiter
+from app.core.groups import can_access_scope, group_exists, is_global_admin
+from app.core.identity import RateLimiter, is_owner
 from app.core.seed_data import normalize_fio
 from app.models.models import Group, JoinRequest, User, UserIdentity
 
@@ -38,6 +38,19 @@ request_limiter = RateLimiter(limit=6, window_sec=3600)
 
 class JoinError(Exception):
     """Ошибка, текст которой можно показать человеку."""
+
+
+async def can_decide_join(db: AsyncSession, decider: User, group_name: str) -> bool:
+    """Создатель / уч. отдел / староста / зам старосты своей группы."""
+    from app.core.roles import has_any_role
+
+    if is_owner(decider) or is_global_admin(decider):
+        return True
+    if not await has_any_role(
+        db, decider, ("admin", "uch_otdel", "director", "founder", "starosta", "zam_starosta"),
+    ):
+        return False
+    return can_access_scope(decider, group_name)
 
 
 def new_invite_token() -> str:
@@ -178,7 +191,7 @@ async def approve_request(db: AsyncSession, req_id: int, decider: User) -> tuple
     req = await db.get(JoinRequest, req_id)
     if not req:
         raise JoinError("Заявка не найдена.")
-    if decider.role not in ("admin", "starosta") or not can_access_scope(decider, req.group_name):
+    if not await can_decide_join(db, decider, req.group_name):
         raise JoinError("Нет прав на эту группу.")
     if req.status != "pending":
         raise JoinError("Заявка уже обработана.")
@@ -252,7 +265,7 @@ async def reject_request(db: AsyncSession, req_id: int, decider: User) -> JoinRe
     req = await db.get(JoinRequest, req_id)
     if not req:
         raise JoinError("Заявка не найдена.")
-    if decider.role not in ("admin", "starosta") or not can_access_scope(decider, req.group_name):
+    if not await can_decide_join(db, decider, req.group_name):
         raise JoinError("Нет прав на эту группу.")
     if req.status != "pending":
         raise JoinError("Заявка уже обработана.")

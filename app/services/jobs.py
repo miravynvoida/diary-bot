@@ -330,7 +330,7 @@ def hw_tomorrow_text(rows, tomorrow: str) -> str:
     """rows — список (Homework, Subject) с дедлайном на завтра."""
     lines = ["📚 <b>ДЗ к завтрашнему дню:</b>"]
     for hw, subj in rows:
-        lines.append(f"• {subj.emoji} {su.esc(subj.name)} — «{su.esc(hw.title)}» (до {su.fmt_dm(tomorrow)})")
+        lines.append(f"• {subj.emoji} {su.esc(subj.name)} — «{su.esc(hw.title)}» (до {su.fmt_dmy(tomorrow)})")
     return "\n".join(lines)
 
 

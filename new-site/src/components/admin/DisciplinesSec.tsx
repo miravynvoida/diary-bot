@@ -128,7 +128,7 @@ export const DisciplinesSec: React.FC = () => {
               >
                 <div>
                   <div className="text-sm font-semibold text-ink">
-                    {row.emoji} {row.name}
+                    {row.name}
                   </div>
                   <div className="text-[11px] text-ink-6">
                     {row.teachers.length ? row.teachers.map((t) => t.fullName).join(', ') : 'преподаватели не назначены'}

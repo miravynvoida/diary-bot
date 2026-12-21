@@ -6,7 +6,7 @@ from sqlalchemy import select, delete, or_
 
 from app.core.database import get_db
 from app.core.security import get_current_user, require_roles, verify_group_access, resolve_scope
-from app.core.groups import scope_names, group_exists
+from app.core.groups import scope_names, group_exists, groups_of_stream, stream_id_of, is_global_admin
 from app.core.config import BOT_TOKEN, MSK, PAIR_SLOTS
 from app.models.models import User, ScheduleItem, SystemSetting, Subject, DayNotice
 from app.services.schedule_utils import (
@@ -21,7 +21,13 @@ from app.services.schedule_utils import (
     MAX_TOTAL_WEEKS,
 )
 from app.services import schedule_import as imp
-
+from app.services.schedule_notices import (
+    collapse_notice_ranges,
+    is_holiday_text,
+    notice_text_on,
+    notices_for_group,
+    week_day_iso,
+)
 router = APIRouter(prefix="/api/schedule", tags=["Schedule Engine"])
 
 # Единый канон сетки — app.core.config.PAIR_SLOTS (не дублировать локально).
@@ -148,16 +154,22 @@ async def get_schedule(
             "time_str": f"{st}–{et}",
             "status": item.status,
             "replacement_note": item.replacement_note,
+            "previous_room": getattr(item, "previous_room", None),
             "group_name": item.group_name
         }
         if item.day in days_map:
             days_map[item.day].append(p_data)
+
+    day_notices, day_dates, holiday_days = await _week_notice_bundle(db, target_group, target_week)
 
     # Сегодняшний день для виджета статуса
     weekday_ru = ["ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ", "ВС"]
     today_day_code = weekday_ru[su_now().weekday()]
     today_pairs = days_map.get(today_day_code, [])
     live_status = get_live_status(today_pairs)
+    today_notice = day_notices.get(today_day_code) if target_week == current_week else None
+    if today_notice and is_holiday_text(today_notice):
+        live_status = f"🏖 {today_notice}"
 
     return {
         "group_name": target_group,
@@ -166,8 +178,28 @@ async def get_schedule(
         "is_even": (target_week % 2 == 0),
         "live_status": live_status,
         "today_day_code": today_day_code,
-        "days": days_map
+        "days": days_map,
+        "day_notices": day_notices,
+        "day_dates": day_dates,
+        "holiday_days": holiday_days,
     }
+
+
+async def _week_notice_bundle(db: AsyncSession, group_name: str, week_num: int):
+    day_notices: dict[str, str] = {}
+    day_dates: dict[str, str] = {}
+    holiday_days: list[str] = []
+    for day in ("ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ"):
+        day_iso = week_day_iso(week_num, day)
+        if not day_iso:
+            continue
+        day_dates[day] = day_iso
+        text = await notice_text_on(db, group_name, day_iso)
+        if text:
+            day_notices[day] = text
+            if is_holiday_text(text):
+                holiday_days.append(day)
+    return day_notices, day_dates, holiday_days
 
 _weeks_payload: dict | None = None
 _weeks_payload_at: float = 0.0
@@ -263,15 +295,20 @@ async def get_week_schedule_endpoint(
             "end_time": item.end_time or slot_times[1],
             "status": item.status,
             "replacement_note": item.replacement_note,
+            "previous_room": getattr(item, "previous_room", None),
             "group_name": item.group_name
         }
         if item.day in days_map:
             days_map[item.day].append(p_data)
 
+    day_notices, day_dates, holiday_days = await _week_notice_bundle(db, target_group, week_num)
     return {
         "week": week_num,
         "group": target_group,
-        "days": days_map
+        "days": days_map,
+        "day_notices": day_notices,
+        "day_dates": day_dates,
+        "holiday_days": holiday_days,
     }
 
 class WeekPairsPayload(BaseModel):
@@ -287,6 +324,16 @@ async def put_week_schedule(
     db: AsyncSession = Depends(get_db)
 ):
     target_group = resolve_scope(user, payload.group_name or group, write=True)
+    _notices, _dates, holiday_days = await _week_notice_bundle(db, target_group, week_num)
+    holiday_set = set(holiday_days)
+
+    old_items = (await db.execute(
+        select(ScheduleItem).where(
+            ScheduleItem.week_num == week_num,
+            ScheduleItem.group_name == target_group,
+        )
+    )).scalars().all()
+    old_rooms = {(it.day, it.pair_number): (it.room or "", getattr(it, "previous_room", None)) for it in old_items}
 
     # Удаляем существующие пары для этой группы и недели
     await db.execute(
@@ -296,9 +343,13 @@ async def put_week_schedule(
         )
     )
 
+    room_changes: list[tuple[str, int, str, str, str]] = []
     for p in payload.pairs:
         subj = (p.get("subject_name") or "").strip()
         if not subj:
+            continue
+        day = p.get("day", "ПН")
+        if day in holiday_set:
             continue
         p_num = int(p.get("pair_number", 1))
         slot_times = PAIR_SLOTS.get(p_num, ("08:30", "10:00"))
@@ -309,24 +360,64 @@ async def put_week_schedule(
         if not teacher and subj.lower() in SUBJECT_DEFAULTS:
             teacher = SUBJECT_DEFAULTS[subj.lower()]["teacher"]
 
+        room = (p.get("room") or "415").strip()
+        prev_room = (p.get("previous_room") or "").strip() or None
+        old_room, old_prev = old_rooms.get((day, p_num), ("", None))
+        if prev_room and prev_room != room:
+            room_changes.append((day, p_num, subj, prev_room, room))
+        elif old_room and old_room != room and p.get("room_changed"):
+            prev_room = old_room
+            room_changes.append((day, p_num, subj, old_room, room))
+        elif old_prev and not prev_room:
+            prev_room = old_prev
+
         item = ScheduleItem(
             week_num=week_num,
             group_name=target_group,
-            day=p.get("day", "ПН"),
+            day=day,
             pair_number=p_num,
             start_time=st,
             end_time=et,
             lesson_type=p.get("lesson_type", "пр."),
             subject_name=subj,
             teacher=teacher,
-            room=(p.get("room") or "415").strip(),
+            room=room,
+            previous_room=prev_room,
             status=p.get("status", "normal"),
             replacement_note=p.get("replacement_note")
         )
         db.add(item)
 
     await db.commit()
+    if room_changes:
+        await _notify_room_changes(db, target_group, week_num, room_changes)
     return {"status": "ok", "week": week_num, "group": target_group}
+
+
+async def _notify_room_changes(
+    db: AsyncSession,
+    group_name: str,
+    week_num: int,
+    changes: list[tuple[str, int, str, str, str]],
+) -> None:
+    from app.services.notify import notify_user
+
+    students = (await db.execute(
+        select(User).where(
+            User.group_name == group_name,
+            User.role.in_(("student", "vip", "starosta", "zam_starosta")),
+            User.is_blocked.is_(False),
+        )
+    )).scalars().all()
+    lines = [f"🏫 <b>Смена аудитории</b> · неделя {week_num} · {group_name}"]
+    for day, pair_no, subj, old, new in changes:
+        lines.append(f"• {day}, {pair_no} пара, {subj}: ауд. <s>{old}</s> → <b>{new}</b>")
+    text = "\n".join(lines)
+    for student in students:
+        try:
+            await notify_user(student, text)
+        except Exception:
+            continue
 
 @router.post("/week/{target_week}/copy-from/{src_week}")
 async def copy_week_schedule(
@@ -627,6 +718,96 @@ class WeekBreakIn(BaseModel):
     date_from: str | None = None  # YYYY-MM-DD
     date_to: str | None = None
     cancel_pairs: bool = True
+    all_groups: bool = False
+
+
+class ClearWeekIn(BaseModel):
+    group: str | None = None
+    week_num: int
+    all_groups: bool = False
+
+
+class BreakRangeIn(BaseModel):
+    group: str | None = None
+    text: str = ""
+    date_from: str
+    date_to: str
+    all_groups: bool = False
+    new_date_from: str | None = None
+    new_date_to: str | None = None
+    new_text: str | None = None
+
+
+def _break_targets(user: User, group: str | None, all_groups: bool) -> list[str]:
+    target = resolve_scope(user, group, write=True)
+    if not all_groups:
+        if not group_exists(target):
+            raise HTTPException(status_code=400, detail="Выберите конкретную группу")
+        return [target]
+    sid = stream_id_of(target)
+    names = groups_of_stream(sid) if sid is not None else []
+    if not names:
+        raise HTTPException(status_code=400, detail="Нет групп потока")
+    out = []
+    for name in names:
+        if verify_group_access(user, name) or is_global_admin(user):
+            out.append(name)
+    if not out:
+        raise HTTPException(status_code=403, detail="Нет прав на группы потока")
+    return out
+
+
+def _parse_range(date_from: str | None, date_to: str | None, week_num: int | None) -> list[date]:
+    days: list[date] = []
+    if date_from and date_to:
+        try:
+            d0 = date.fromisoformat(date_from)
+            d1 = date.fromisoformat(date_to)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail="Даты: YYYY-MM-DD") from e
+        if d1 < d0:
+            d0, d1 = d1, d0
+        cur = d0
+        while cur <= d1:
+            days.append(cur)
+            cur += timedelta(days=1)
+        return days
+    if week_num:
+        monday, sunday = week_bounds(int(week_num))
+        cur = monday
+        while cur <= sunday:
+            days.append(cur)
+            cur += timedelta(days=1)
+        return days
+    raise HTTPException(status_code=400, detail="Укажите week_num или date_from+date_to")
+
+
+async def _cancel_pairs_on_days(db: AsyncSession, group_name: str, days: list[date], text: str) -> int:
+    from app.core.config import WEEKDAYS_RU
+
+    canceled = 0
+    want = {d.isoformat() for d in days}
+    rows = (
+        await db.execute(
+            select(ScheduleItem).where(ScheduleItem.group_name.in_(scope_names(group_name)))
+        )
+    ).scalars().all()
+    monday1 = week1_bounds()[0]
+    for row in rows:
+        try:
+            if row.date_iso:
+                day_iso = row.date_iso
+            else:
+                if not row.day or row.week_num is None or row.day not in WEEKDAYS_RU:
+                    continue
+                day_iso = (monday1 + timedelta(days=7 * (row.week_num - 1) + WEEKDAYS_RU.index(row.day))).isoformat()
+        except (ValueError, TypeError):
+            continue
+        if day_iso in want and row.status != "canceled":
+            row.status = "canceled"
+            row.replacement_note = text[:255]
+            canceled += 1
+    return canceled
 
 
 @router.post("/week-break")
@@ -636,78 +817,159 @@ async def post_week_break(
     db: AsyncSession = Depends(get_db),
 ):
     """Ставит метки дня (DayNotice) и опционально отменяет пары сетки на учебной неделе."""
-    target = resolve_scope(user, payload.group, write=True)
+    targets = _break_targets(user, payload.group, payload.all_groups)
     text = (payload.text or "").strip()
     if not text:
         raise HTTPException(status_code=400, detail="Укажите комментарий (например: каникулы)")
     if len(text) > 300:
         raise HTTPException(status_code=400, detail="Комментарий — не длиннее 300 символов")
 
-    days: list[date] = []
-    if payload.date_from and payload.date_to:
-        try:
-            d0 = date.fromisoformat(payload.date_from)
-            d1 = date.fromisoformat(payload.date_to)
-        except ValueError as e:
-            raise HTTPException(status_code=400, detail="Даты: YYYY-MM-DD") from e
-        if d1 < d0:
-            d0, d1 = d1, d0
-        cur = d0
-        while cur <= d1:
-            days.append(cur)
-            cur += timedelta(days=1)
-    elif payload.week_num:
-        monday, sunday = week_bounds(int(payload.week_num))
-        cur = monday
-        while cur <= sunday:
-            days.append(cur)
-            cur += timedelta(days=1)
-    else:
-        raise HTTPException(status_code=400, detail="Укажите week_num или date_from+date_to")
-
-    week_for_cancel = int(payload.week_num) if payload.week_num else None
+    days = _parse_range(payload.date_from, payload.date_to, payload.week_num)
 
     notices = 0
-    for d in days:
-        iso = d.isoformat()
-        existing = (
-            await db.execute(
-                select(DayNotice).where(
-                    DayNotice.date_iso == iso,
-                    DayNotice.group_name == target,
-                    DayNotice.text == text,
-                )
-            )
-        ).scalar_one_or_none()
-        if existing:
-            continue
-        db.add(DayNotice(date_iso=iso, group_name=target, text=text))
-        notices += 1
-
     canceled = 0
-    if payload.cancel_pairs and week_for_cancel:
-        rows = (
-            await db.execute(
-                select(ScheduleItem).where(
-                    ScheduleItem.week_num == week_for_cancel,
-                    ScheduleItem.group_name.in_(scope_names(target)),
+    for target in targets:
+        for d in days:
+            iso = d.isoformat()
+            existing = (
+                await db.execute(
+                    select(DayNotice).where(
+                        DayNotice.date_iso == iso,
+                        DayNotice.group_name == target,
+                        DayNotice.text == text,
+                    )
                 )
-            )
-        ).scalars().all()
-        for row in rows:
-            if row.status != "canceled":
-                row.status = "canceled"
-                row.replacement_note = text[:255]
-                canceled += 1
+            ).scalar_one_or_none()
+            if existing:
+                continue
+            db.add(DayNotice(date_iso=iso, group_name=target, text=text))
+            notices += 1
+        if payload.cancel_pairs:
+            canceled += await _cancel_pairs_on_days(db, target, days, text)
 
     await db.commit()
     return {
         "status": "ok",
-        "group_name": target,
+        "group_name": targets[0],
+        "groups": targets,
         "days": len(days),
         "notices_added": notices,
         "pairs_canceled": canceled,
     }
+
+
+@router.get("/breaks")
+async def list_breaks(
+    group: str | None = Query(default=None),
+    user: User = Depends(require_roles(["admin", "starosta"])),
+    db: AsyncSession = Depends(get_db),
+):
+    target = resolve_scope(user, group, write=True)
+    rows = await notices_for_group(db, target)
+    # редактор видит метки своей группы и общие потока
+    return {"group_name": target, "breaks": collapse_notice_ranges(rows)}
+
+
+@router.put("/breaks")
+async def update_break(
+    payload: BreakRangeIn,
+    user: User = Depends(require_roles(["admin", "starosta"])),
+    db: AsyncSession = Depends(get_db),
+):
+    targets = _break_targets(user, payload.group, payload.all_groups)
+    old_days = _parse_range(payload.date_from, payload.date_to, None)
+    new_from = payload.new_date_from or payload.date_from
+    new_to = payload.new_date_to or payload.date_to
+    new_days = _parse_range(new_from, new_to, None)
+    text = (payload.text or "").strip()
+    new_text = (payload.new_text if payload.new_text is not None else text).strip()
+    if not new_text:
+        raise HTTPException(status_code=400, detail="Укажите комментарий")
+    old_isos = {d.isoformat() for d in old_days}
+    removed = 0
+    added = 0
+    for target in targets:
+        rows = (
+            await db.execute(
+                select(DayNotice).where(
+                    DayNotice.group_name == target,
+                    DayNotice.date_iso.in_(sorted(old_isos)),
+                    DayNotice.text == text if text else DayNotice.text.is_not(None),
+                )
+            )
+        ).scalars().all()
+        for row in rows:
+            if text and row.text != text:
+                continue
+            await db.delete(row)
+            removed += 1
+        await db.flush()
+        for d in new_days:
+            iso = d.isoformat()
+            existing = (
+                await db.execute(
+                    select(DayNotice).where(
+                        DayNotice.date_iso == iso,
+                        DayNotice.group_name == target,
+                        DayNotice.text == new_text,
+                    )
+                )
+            ).scalar_one_or_none()
+            if existing:
+                continue
+            db.add(DayNotice(date_iso=iso, group_name=target, text=new_text))
+            added += 1
+        if is_holiday_text(new_text):
+            await _cancel_pairs_on_days(db, target, new_days, new_text)
+    await db.commit()
+    return {"status": "ok", "removed": removed, "added": added}
+
+
+@router.delete("/breaks")
+async def delete_break(
+    payload: BreakRangeIn,
+    user: User = Depends(require_roles(["admin", "starosta"])),
+    db: AsyncSession = Depends(get_db),
+):
+    targets = _break_targets(user, payload.group, payload.all_groups)
+    days = _parse_range(payload.date_from, payload.date_to, None)
+    isos = {d.isoformat() for d in days}
+    text = (payload.text or "").strip()
+    removed = 0
+    for target in targets:
+        stmt = select(DayNotice).where(
+            DayNotice.group_name == target,
+            DayNotice.date_iso.in_(sorted(isos)),
+        )
+        if text:
+            stmt = stmt.where(DayNotice.text == text)
+        rows = (await db.execute(stmt)).scalars().all()
+        for row in rows:
+            await db.delete(row)
+            removed += 1
+    await db.commit()
+    return {"status": "ok", "removed": removed}
+
+
+@router.post("/clear-week")
+async def clear_week_schedule(
+    payload: ClearWeekIn,
+    user: User = Depends(require_roles(["admin", "starosta"])),
+    db: AsyncSession = Depends(get_db),
+):
+    targets = _break_targets(user, payload.group, payload.all_groups)
+    week_num = int(payload.week_num)
+    deleted = 0
+    for target in targets:
+        res = await db.execute(
+            delete(ScheduleItem).where(
+                ScheduleItem.week_num == week_num,
+                ScheduleItem.group_name == target,
+            )
+        )
+        deleted += res.rowcount or 0
+    await db.commit()
+    return {"status": "ok", "week": week_num, "groups": targets, "deleted": deleted}
 
 
 @router.delete("/{item_id}")

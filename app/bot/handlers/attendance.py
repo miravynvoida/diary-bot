@@ -12,6 +12,7 @@ from app.core.features import feature_enabled
 from app.models.models import User, Attendance
 from app.bot.keyboards import attendance_kb, attendance_pick_kb, attendance_reason_kb
 from app.bot.states import AttSG
+from app.services import campus_schedule as campus
 from app.services import schedule_utils as su
 from app.services.schedule_utils import get_day_lessons, lessons_dicts
 from app.services.attendance_utils import (
@@ -98,6 +99,12 @@ async def cb_att_ask(event: types.Message | types.CallbackQuery, user: User | No
             await event.answer("Сначала /start", show_alert=True)
         else:
             await event.answer("Сначала введи /start для авторизации.")
+        return
+    if campus.is_teacher_bot(user):
+        if isinstance(event, types.CallbackQuery):
+            await event.answer("Опрос — раздел студентов", show_alert=True)
+        else:
+            await event.answer("Опрос посещаемости доступен студентам.")
         return
     target = event.message if isinstance(event, types.CallbackQuery) else event
     ok = await ask_attendance(target, user, su.today_iso())

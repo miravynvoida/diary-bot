@@ -287,7 +287,7 @@ export const SubjectsByGroupsPanel: React.FC<Props> = ({ streams, onChanged }) =
                 <SiteCheckbox checked={picked.includes(d.key)} onChange={() => togglePicked(d.key)} />
                 <div className="min-w-0 flex-1">
                   <div className="text-xs text-ink truncate">
-                    {d.emoji} {d.name}
+                    {d.name}
                   </div>
                   <div className="text-[10px] text-ink-5 truncate">
                     {d.scopesWith.size === scopes.length

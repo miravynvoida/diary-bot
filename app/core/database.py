@@ -109,6 +109,8 @@ _COLUMN_MIGRATIONS: list[tuple[str, str, str]] = [
     ("attendance", "reason_enc", "TEXT"),
     ("tickets", "subject_enc", "TEXT"),
     ("ticket_replies", "text_enc", "TEXT"),
+    ("schedules", "previous_room", "VARCHAR(30)"),
+    ("subject_requirements", "automat_enabled", "BOOLEAN DEFAULT TRUE"),
 ]
 
 

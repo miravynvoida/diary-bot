@@ -85,7 +85,13 @@ async def download_stored_file(
         raise HTTPException(status_code=404, detail="Файл отсутствует в хранилище")
 
     if kind == "local" and path is not None:
-        return FileResponse(path, media_type=media, filename=filename)
+        inline = (media or "").startswith("application/pdf") or filename.lower().endswith(".pdf")
+        return FileResponse(
+            path,
+            media_type=media if not inline else "application/pdf",
+            filename=filename,
+            content_disposition_type="inline" if inline else "attachment",
+        )
 
     # Sync-итератор S3: Starlette крутит его в threadpool.
     assert iterator is not None

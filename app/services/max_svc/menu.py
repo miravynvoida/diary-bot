@@ -1,7 +1,7 @@
 """Тонкое меню MAX: экраны как в Telegram (текст + клавиатура для edit)."""
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy import select
 
@@ -36,12 +36,29 @@ def clip_menu(text: str) -> str:
 
 
 async def screen_sch_menu(user: User) -> tuple[str, list]:
+    from app.services.campus_schedule import is_teacher_bot
+
     n = su.now()
     text = html_to_max_text("📅 <b>Расписание</b>\nВыберите период:")
-    return text, kb.sch_menu_keyboard(su.today_iso(n), su.iso(n.date() + timedelta(days=1)))
+    return text, kb.sch_menu_keyboard(
+        su.today_iso(n), su.iso(n.date() + timedelta(days=1)), teacher=is_teacher_bot(user)
+    )
 
 
 async def screen_sch_day(user: User, day_iso: str) -> tuple[str, list]:
+    from app.core.config import WEEKDAYS_RU
+    from app.services import campus_schedule as campus
+
+    d = su.parse_iso(day_iso)
+    nav = kb.day_nav_keyboard(day_iso, su.iso(d - timedelta(days=1)), su.iso(d + timedelta(days=1)))
+    if campus.is_teacher_bot(user):
+        async with AsyncSessionLocal() as session:
+            week = su.study_week(datetime(d.year, d.month, d.day, 12))
+            data = await campus.teacher_week_schedule(session, user, week)
+        pairs = (data.get("days") or {}).get(WEEKDAYS_RU[d.weekday()]) or []
+        text = campus.teacher_day_html(user.full_name or "Преподаватель", day_iso, pairs)
+        return clip_menu(html_to_max_text(text)), nav
+
     async with AsyncSessionLocal() as session:
         lessons = lessons_dicts(await get_day_lessons(session, day_iso, user.group_name))
         notices = (await session.execute(
@@ -54,11 +71,43 @@ async def screen_sch_day(user: User, day_iso: str) -> tuple[str, list]:
     if notices:
         marks = "\n".join(f"⚠️ <b>Метка дня:</b> {su.esc(n.text)}" for n in notices)
         text = marks + "\n\n" + text
-    d = su.parse_iso(day_iso)
     return (
         clip_menu(html_to_max_text(text)),
-        kb.day_nav_keyboard(day_iso, su.iso(d - timedelta(days=1)), su.iso(d + timedelta(days=1))),
+        nav,
     )
+
+
+async def screen_teacher_week(user: User, week: int | None = None) -> tuple[str, list]:
+    from app.services import campus_schedule as campus
+
+    async with AsyncSessionLocal() as session:
+        wn = week if week is not None else await su.get_current_academic_week(session)
+        data = await campus.teacher_week_schedule(session, user, wn)
+    text = campus.teacher_week_html(
+        user.full_name or "Преподаватель",
+        wn,
+        data.get("days") or {},
+        data.get("monday") or su.iso(su.week_bounds(wn)[0]),
+    )
+    return clip_menu(html_to_max_text(text)), kb.teacher_week_keyboard(wn)
+
+
+async def screen_search_teacher_week(user: User, query: str, week: int) -> tuple[str, list]:
+    from app.services import campus_schedule as campus
+
+    async with AsyncSessionLocal() as session:
+        sid = campus.resolve_user_stream_id(user)
+        items = await campus.find_by_teacher(session, query, sid, week=week)
+    monday, _ = su.week_bounds(week)
+    title = query
+    teachers = sorted({(p.get("teacher") or "").strip() for p in items if (p.get("teacher") or "").strip()})
+    if len(teachers) == 1:
+        title = teachers[0]
+    if not items:
+        text = f"👩‍🏫 «{su.esc(query)}»\nНа этой неделе пар не найдено."
+    else:
+        text = campus.teacher_week_html(title, week, campus.days_map_from_items(items), su.iso(monday))
+    return clip_menu(html_to_max_text(text)), kb.teacher_week_keyboard(week, prefix="max:camp:tw")
 
 
 async def screen_sch_calendar(user: User, year: int, month: int) -> tuple[str, list]:
@@ -130,7 +179,7 @@ async def screen_hw_subject(user: User, subject_id: int) -> tuple[str, list] | N
     items = []
     for hw in rows:
         mark = "✅ " if hw.id in done_ids else ""
-        due = f" · до {su.fmt_dm(hw.due_date)}" if hw.due_date and len(hw.due_date) == 10 else ""
+        due = f" · до {su.fmt_dmy(hw.due_date)}" if hw.due_date and len(hw.due_date) == 10 else ""
         items.append((hw.id, f"{mark}{hw.title}{due}"))
     text = html_to_max_text(f"{su.esc(subj.emoji)} <b>{su.esc(subj.name)}</b>\nВыбери задание:")
     if not items:

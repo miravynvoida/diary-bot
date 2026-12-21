@@ -20,7 +20,7 @@ def is_iso_due(value: str | None) -> bool:
 def due_human(hw: Homework) -> str:
     """Срок для показа: «28.10.26 · 2 пара» или исходный текст для старых записей."""
     if hw.due_date and is_iso_due(hw.due_date):
-        base = su.fmt_dm(hw.due_date)
+        base = su.fmt_dmy(hw.due_date)
         return f"{base} · {hw.due_pair} пара" if hw.due_pair else base
     return hw.due_date or ""
 

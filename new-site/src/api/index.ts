@@ -339,6 +339,7 @@ interface RawSubject {
   min_grade?: number;
   min_attendance?: number;
   conditions_text?: string;
+  automat_enabled?: boolean;
 }
 
 export async function fetchSubjects(group?: GroupName): Promise<Subject[]> {
@@ -353,6 +354,7 @@ export async function fetchSubjects(group?: GroupName): Promise<Subject[]> {
     minGrade: s.min_grade ?? 4.0,
     minAttendance: s.min_attendance ?? 50,
     conditionsText: s.conditions_text || undefined,
+    automatEnabled: s.automat_enabled !== false,
   }));
 }
 
@@ -553,6 +555,10 @@ export async function updateLessonApi(id: number, l: LessonInput): Promise<void>
 
 export async function deleteLessonApi(id: number): Promise<void> {
   await apiFetch(`/api/lessons/${id}`, { method: 'DELETE' });
+}
+
+export async function clearLessonGradesApi(id: number): Promise<{ cleared: number }> {
+  return apiFetch(`/api/lessons/${id}/clear-grades`, { method: 'POST' });
 }
 
 // ───────────────────────────── OCR ─────────────────────────────
@@ -868,6 +874,18 @@ export async function setTeacherSubjectsApi(teacherId: number, subjectIds: numbe
   });
 }
 
+export async function fetchTeacherCatalogDisciplinesApi(teacherId: number): Promise<number[]> {
+  const raw = await apiFetch<{ discipline_ids: number[] }>(`/api/admin/teachers/${teacherId}/catalog-disciplines`);
+  return raw.discipline_ids || [];
+}
+
+export async function setTeacherCatalogDisciplinesApi(teacherId: number, disciplineIds: number[]): Promise<void> {
+  await apiFetch(`/api/admin/teachers/${teacherId}/catalog-disciplines`, {
+    method: 'PUT',
+    body: { discipline_ids: disciplineIds },
+  });
+}
+
 /** Точечно назначить (teacherId) или снять (null) преподавателя у набора дисциплин; остальные не трогает. */
 export async function setSubjectsTeacherApi(
   subjectIds: number[],
@@ -1153,6 +1171,8 @@ export interface RequirementRow {
   minGrade: number;
   minAttendance: number;
   conditionsText: string;
+  automatEnabled: boolean;
+  groupName?: string;
 }
 
 export async function fetchRequirements(group: GroupName): Promise<RequirementRow[]> {
@@ -1163,6 +1183,8 @@ export async function fetchRequirements(group: GroupName): Promise<RequirementRo
       min_grade: number;
       min_attendance: number;
       conditions_text: string;
+      automat_enabled?: boolean;
+      group_name?: string;
     }[];
   }>('/api/admin/subject/requirements', { query: { group } });
   return raw.requirements.map((r) => ({
@@ -1171,10 +1193,14 @@ export async function fetchRequirements(group: GroupName): Promise<RequirementRo
     minGrade: r.min_grade,
     minAttendance: r.min_attendance,
     conditionsText: r.conditions_text,
+    automatEnabled: r.automat_enabled !== false,
+    groupName: r.group_name,
   }));
 }
 
-export async function saveRequirement(r: Omit<RequirementRow, 'subjectName'>): Promise<void> {
+export async function saveRequirement(
+  r: Omit<RequirementRow, 'subjectName'> & { group?: string },
+): Promise<void> {
   await apiFetch('/api/admin/subject/requirements', {
     method: 'POST',
     body: {
@@ -1182,6 +1208,8 @@ export async function saveRequirement(r: Omit<RequirementRow, 'subjectName'>): P
       min_grade: r.minGrade,
       min_attendance: r.minAttendance,
       conditions_text: r.conditionsText,
+      automat_enabled: r.automatEnabled !== false,
+      group: r.group,
     },
   });
 }
@@ -1232,6 +1260,7 @@ interface RawPair {
   end_time: string;
   status: string;
   replacement_note?: string | null;
+  previous_room?: string | null;
   group_name: string;
 }
 
@@ -1260,6 +1289,7 @@ function mapPairs(days: RawDays, onlyGroup?: GroupName): SchedulePair[] {
         teacher: p.teacher,
         status: (['canceled', 'replaced'].includes(p.status) ? p.status : 'normal') as PairStatus,
         replacementNote: p.replacement_note || undefined,
+        previousRoom: p.previous_room || undefined,
         groupName: isGroupName(p.group_name) ? p.group_name : 'all',
       });
     }
@@ -1272,6 +1302,8 @@ export interface ScheduleWeekData {
   currentWeek?: number;
   liveStatus?: string;
   todayDayCode?: string;
+  dayNotices?: Record<string, string>;
+  holidayDays?: string[];
 }
 
 /** Расписание для студента (группа + общепоточные пары). */
@@ -1282,19 +1314,34 @@ export async function fetchSchedule(week: number | 'current', group?: GroupName)
     live_status: string;
     today_day_code: string;
     days: RawDays;
+    day_notices?: Record<string, string>;
+    holiday_days?: string[];
   }>('/api/schedule', { query: { week: String(week), group } });
   return {
     pairs: mapPairs(raw.days),
     currentWeek: raw.current_week,
     liveStatus: raw.live_status,
     todayDayCode: raw.today_day_code,
+    dayNotices: raw.day_notices || {},
+    holidayDays: raw.holiday_days || [],
   };
 }
 
 /** Расписание для редактора: только записи самой группы (без «all»), чтобы не дублировать их при сохранении. */
-export async function fetchScheduleForEditor(week: number, group: GroupName): Promise<SchedulePair[]> {
-  const raw = await apiFetch<{ days: RawDays }>(`/api/schedule/week/${week}`, { query: { group } });
-  return mapPairs(raw.days, group);
+export async function fetchScheduleForEditor(
+  week: number,
+  group: GroupName,
+): Promise<{ pairs: SchedulePair[]; dayNotices: Record<string, string>; holidayDays: string[] }> {
+  const raw = await apiFetch<{
+    days: RawDays;
+    day_notices?: Record<string, string>;
+    holiday_days?: string[];
+  }>(`/api/schedule/week/${week}`, { query: { group } });
+  return {
+    pairs: mapPairs(raw.days, group),
+    dayNotices: raw.day_notices || {},
+    holidayDays: raw.holiday_days || [],
+  };
 }
 
 let scheduleMetaCache: { at: number; value: { currentWeek: number; totalWeeks: number; firstMonday: string } } | null =
@@ -1345,6 +1392,8 @@ export async function saveScheduleWeek(week: number, group: GroupName, pairs: Sc
           end_time: p.endTime,
           status: p.status,
           replacement_note: p.replacementNote || null,
+          previous_room: p.previousRoom || null,
+          room_changed: Boolean(p.roomChanged),
         })),
     },
   });
@@ -2034,6 +2083,7 @@ export async function postWeekBreakApi(input: {
   dateFrom?: string;
   dateTo?: string;
   cancelPairs?: boolean;
+  allGroups?: boolean;
 }): Promise<{ days: number; notices_added: number; pairs_canceled: number }> {
   return apiFetch('/api/schedule/week-break', {
     method: 'POST',
@@ -2044,6 +2094,89 @@ export async function postWeekBreakApi(input: {
       date_from: input.dateFrom,
       date_to: input.dateTo,
       cancel_pairs: input.cancelPairs !== false,
+      all_groups: Boolean(input.allGroups),
+    },
+  });
+}
+
+export interface ScheduleBreakRange {
+  groupName: string;
+  text: string;
+  dateFrom: string;
+  dateTo: string;
+  days: number;
+  holiday: boolean;
+}
+
+export async function fetchScheduleBreaksApi(group: string): Promise<ScheduleBreakRange[]> {
+  const raw = await apiFetch<{
+    breaks: { group_name: string; text: string; date_from: string; date_to: string; days: number; holiday: boolean }[];
+  }>('/api/schedule/breaks', { query: { group } });
+  return (raw.breaks || []).map((b) => ({
+    groupName: b.group_name,
+    text: b.text,
+    dateFrom: b.date_from,
+    dateTo: b.date_to,
+    days: b.days,
+    holiday: b.holiday,
+  }));
+}
+
+export async function updateScheduleBreakApi(input: {
+  group?: string;
+  text: string;
+  dateFrom: string;
+  dateTo: string;
+  newDateFrom: string;
+  newDateTo: string;
+  newText?: string;
+  allGroups?: boolean;
+}): Promise<void> {
+  await apiFetch('/api/schedule/breaks', {
+    method: 'PUT',
+    body: {
+      group: input.group,
+      text: input.text,
+      date_from: input.dateFrom,
+      date_to: input.dateTo,
+      new_date_from: input.newDateFrom,
+      new_date_to: input.newDateTo,
+      new_text: input.newText,
+      all_groups: Boolean(input.allGroups),
+    },
+  });
+}
+
+export async function deleteScheduleBreakApi(input: {
+  group?: string;
+  text: string;
+  dateFrom: string;
+  dateTo: string;
+  allGroups?: boolean;
+}): Promise<void> {
+  await apiFetch('/api/schedule/breaks', {
+    method: 'DELETE',
+    body: {
+      group: input.group,
+      text: input.text,
+      date_from: input.dateFrom,
+      date_to: input.dateTo,
+      all_groups: Boolean(input.allGroups),
+    },
+  });
+}
+
+export async function clearScheduleWeekApi(input: {
+  group?: string;
+  weekNum: number;
+  allGroups?: boolean;
+}): Promise<{ deleted: number; groups: string[] }> {
+  return apiFetch('/api/schedule/clear-week', {
+    method: 'POST',
+    body: {
+      group: input.group,
+      week_num: input.weekNum,
+      all_groups: Boolean(input.allGroups),
     },
   });
 }
@@ -2699,6 +2832,7 @@ export interface JoinRequestRow {
   typed: boolean;
   tgName: string;
   createdAt: string | null;
+  provider: string;
 }
 
 export interface JoinOverview {
@@ -2733,7 +2867,7 @@ export async function fetchJoinOverview(group: GroupName): Promise<JoinOverview>
     max_link?: string | null;
     bot_username: string | null;
     free_slots: number;
-    requests: { id: number; name: string; typed: boolean; tg_name: string; created_at: string | null }[];
+    requests: { id: number; name: string; typed: boolean; tg_name: string; created_at: string | null; provider?: string }[];
   }>('/api/join/overview', { query: { group } });
   return {
     groupName: raw.group_name,
@@ -2749,6 +2883,7 @@ export async function fetchJoinOverview(group: GroupName): Promise<JoinOverview>
       typed: r.typed,
       tgName: r.tg_name,
       createdAt: r.created_at,
+      provider: r.provider || 'telegram',
     })),
   };
 }

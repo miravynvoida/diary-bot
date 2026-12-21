@@ -8,6 +8,7 @@ from app.core.groups import scope_names, can_access_scope
 from app.models.models import User, Homework, Subject, HomeworkDone, HomeworkViewed
 from app.bot.keyboards import hw_menu_kb, hw_list_kb, hw_detail_kb
 from app.bot.ui import show
+from app.services import campus_schedule as campus
 from app.services import schedule_utils as su
 from app.services.tg_files import send_files, parse_files
 
@@ -112,6 +113,12 @@ async def cb_hw_menu(event: types.Message | types.CallbackQuery, user: User | No
             await event.answer("Сначала /start", show_alert=True)
         else:
             await event.answer("Сначала введи /start для авторизации.")
+        return
+    if campus.is_teacher_bot(user):
+        if isinstance(event, types.CallbackQuery):
+            await event.answer("Домашние задания — раздел студентов", show_alert=True)
+        else:
+            await event.answer("Домашние задания доступны студентам.")
         return
 
     async with AsyncSessionLocal() as session:
@@ -289,7 +296,7 @@ async def cb_hw_subject(call: types.CallbackQuery, user: User | None = None):
     items = []
     for hw in hws:
         badge = "📦 " if hw.archived else ("✅ " if hw.id in done_ids else "")
-        due = su.fmt_dm(hw.due_date) if hw.due_date and len(hw.due_date) == 10 else ""
+        due = su.fmt_dmy(hw.due_date) if hw.due_date and len(hw.due_date) == 10 else ""
         label = f"{badge}{due + ' • ' if due else ''}{hw.title[:40]} 📎" if parse_files(hw.files) else f"{badge}{due + ' • ' if due else ''}{hw.title[:44]}"
         items.append((hw.id, label))
 

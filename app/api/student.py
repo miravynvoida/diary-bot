@@ -365,13 +365,14 @@ async def get_subjects(
                 s for s in subjects
                 if s.teacher_user_id == user.id or s.group_name in curated_scopes
             ]
-    reqs = {
-        r.subject_id: r
-        for r in (await db.execute(select(SubjectRequirement))).scalars().all()
-    }
+    from app.services.requirements import resolve_requirement
+
+    view_group = resolved_group if resolved_group and group_exists(resolved_group) else (
+        user.group_name if group_exists(user.group_name) else None
+    )
     result = []
     for s in subjects:
-        r = reqs.get(s.id)
+        req = await resolve_requirement(db, s.id, view_group or (s.group_name if group_exists(s.group_name) else None))
         result.append({
             "id": s.id,
             "name": s.name,
@@ -379,10 +380,10 @@ async def get_subjects(
             "teacher_user_id": s.teacher_user_id,
             "emoji": s.emoji,
             "group_name": s.group_name,
-            # Критерии «автомата» (дефолты как в SubjectRequirement)
-            "min_grade": r.min_grade if r else 4.0,
-            "min_attendance": r.min_attendance if r else 50,
-            "conditions_text": r.conditions_text if r else "",
+            "min_grade": req["min_grade"],
+            "min_attendance": req["min_attendance"],
+            "conditions_text": req["conditions_text"],
+            "automat_enabled": req["automat_enabled"],
         })
     return result
 

@@ -1,14 +1,24 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useJournal } from '../../context/JournalContext';
 import { PairStatus, SchedulePair } from '../../types';
-import { copyScheduleWeek, fetchScheduleForEditor, saveScheduleWeek, postWeekBreakApi } from '../../api';
+import {
+  copyScheduleWeek,
+  fetchScheduleForEditor,
+  saveScheduleWeek,
+  postWeekBreakApi,
+  fetchScheduleBreaksApi,
+  updateScheduleBreakApi,
+  deleteScheduleBreakApi,
+  clearScheduleWeekApi,
+  type ScheduleBreakRange,
+} from '../../api';
 import { ApiError } from '../../api/client';
-import { getWeekRangeText } from '../../utils/calendar';
+import { formatDateRu, getWeekRangeText } from '../../utils/calendar';
 import { Modal } from '../common/Modal';
 import { SiteDateField } from '../common/SiteDateField';
 import { SiteSelect } from '../common/SiteSelect';
 import { CampusTools } from '../common/CampusTools';
-import { ChevronLeft, ChevronRight, Copy, Save, Edit3, Upload, CalendarOff, FileSpreadsheet } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Copy, Save, Edit3, Upload, CalendarOff, FileSpreadsheet, Eraser } from 'lucide-react';
 import { ScheduleImportModal } from './ScheduleImportModal';
 import { UmoImportModal } from './UmoImportModal';
 
@@ -80,6 +90,19 @@ export const ScheduleSec: React.FC = () => {
   const [breakTo, setBreakTo] = useState('');
   const [breakCancelPairs, setBreakCancelPairs] = useState(true);
   const [breakBusy, setBreakBusy] = useState(false);
+  const [breakAllGroups, setBreakAllGroups] = useState(false);
+  const [breaks, setBreaks] = useState<ScheduleBreakRange[]>([]);
+  const [editBreak, setEditBreak] = useState<ScheduleBreakRange | null>(null);
+  const [editBreakFrom, setEditBreakFrom] = useState('');
+  const [editBreakTo, setEditBreakTo] = useState('');
+  const [editBreakText, setEditBreakText] = useState('');
+  const [clearOpen, setClearOpen] = useState(false);
+  const [clearAllGroups, setClearAllGroups] = useState(false);
+  const [clearBusy, setClearBusy] = useState(false);
+  const [holidayDays, setHolidayDays] = useState<string[]>([]);
+  const [dayNotices, setDayNotices] = useState<Record<string, string>>({});
+  const [modalPrevRoom, setModalPrevRoom] = useState('');
+  const [modalRoomChanged, setModalRoomChanged] = useState(false);
 
   useEffect(() => {
     setWeeksDraft(String(totalWeeks));
@@ -94,7 +117,10 @@ export const ScheduleSec: React.FC = () => {
     async (week: number) => {
       setLoading(true);
       try {
-        setDraftPairs(await fetchScheduleForEditor(week, activeGroup));
+        const data = await fetchScheduleForEditor(week, activeGroup);
+        setDraftPairs(data.pairs);
+        setHolidayDays(data.holidayDays);
+        setDayNotices(data.dayNotices);
         setDirty(false);
       } catch (e) {
         showToast(e instanceof ApiError ? e.message : 'Не удалось загрузить неделю', 'error');
@@ -136,6 +162,44 @@ export const ScheduleSec: React.FC = () => {
     }
   };
 
+  const loadBreaks = async () => {
+    try {
+      setBreaks(await fetchScheduleBreaksApi(activeGroup));
+    } catch {
+      setBreaks([]);
+    }
+  };
+
+  useEffect(() => {
+    if (breakOpen) void loadBreaks();
+  }, [breakOpen, activeGroup]);
+
+  const handleClearWeek = async () => {
+    setClearBusy(true);
+    try {
+      const r = await clearScheduleWeekApi({
+        group: activeGroup,
+        weekNum: activeWeek,
+        allGroups: clearAllGroups,
+      });
+      haptic('success');
+      showToast(
+        clearAllGroups
+          ? `Очищено пар: ${r.deleted} · групп: ${r.groups.length}`
+          : `Расписание недели ${activeWeek} для ${activeGroup} очищено`,
+        'success',
+      );
+      setClearOpen(false);
+      await loadWeek(activeWeek);
+      void loadScheduleWeek(activeWeek);
+    } catch (e) {
+      haptic('error');
+      showToast(e instanceof ApiError ? e.message : 'Не удалось очистить неделю', 'error');
+    } finally {
+      setClearBusy(false);
+    }
+  };
+
   const handleWeekBreak = async () => {
     const text = breakText.trim();
     if (!text) {
@@ -152,13 +216,14 @@ export const ScheduleSec: React.FC = () => {
         dateFrom: useDates ? breakFrom : undefined,
         dateTo: useDates ? breakTo : undefined,
         cancelPairs: breakCancelPairs,
+        allGroups: breakAllGroups,
       });
       haptic('success');
       showToast(
         `Метки: ${r.notices_added} дн. · отменено пар: ${r.pairs_canceled}`,
         'success',
       );
-      setBreakOpen(false);
+      await loadBreaks();
       await loadWeek(activeWeek);
       void loadScheduleWeek(activeWeek);
     } catch (e) {
@@ -196,6 +261,10 @@ export const ScheduleSec: React.FC = () => {
   const [cloneSrcWeek, setCloneSrcWeek] = useState(String(Math.max(1, scheduleMeta.currentWeek - 1)));
 
   const openSlotModal = (day: 'ПН' | 'ВТ' | 'СР' | 'ЧТ' | 'ПТ' | 'СБ', pairNo: number) => {
+    if (holidayDays.includes(day)) {
+      showToast('В день каникул расписание не ставится', 'info');
+      return;
+    }
     haptic('light');
     setEditingSlot({ day, pairNo });
     const slotId = `${day}_${pairNo}`;
@@ -208,6 +277,8 @@ export const ScheduleSec: React.FC = () => {
       setModalTeacher(found.teacher);
       setModalStatus(found.status);
       setModalNote(found.replacementNote || '');
+      setModalPrevRoom(found.previousRoom || '');
+      setModalRoomChanged(Boolean(found.previousRoom && found.previousRoom !== found.room));
     } else {
       setModalSubj('');
       setModalType('лек.');
@@ -215,6 +286,8 @@ export const ScheduleSec: React.FC = () => {
       setModalTeacher('');
       setModalStatus('normal');
       setModalNote('');
+      setModalPrevRoom('');
+      setModalRoomChanged(false);
     }
   };
 
@@ -233,6 +306,10 @@ export const ScheduleSec: React.FC = () => {
       showToast('Выберите предмет', 'error');
       return;
     }
+    if (modalRoomChanged && !modalRoom.trim()) {
+      showToast('Укажите новую аудиторию', 'error');
+      return;
+    }
     const slotId = `${editingSlot.day}_${editingSlot.pairNo}`;
     const times = PAIR_TIMES[editingSlot.pairNo] || { start: '08:30', end: '10:00' };
 
@@ -248,6 +325,8 @@ export const ScheduleSec: React.FC = () => {
       teacher: modalTeacher.trim() || 'Преподаватель',
       status: modalStatus,
       replacementNote: modalNote.trim(),
+      previousRoom: modalRoomChanged ? (modalPrevRoom || undefined) : undefined,
+      roomChanged: modalRoomChanged,
     });
 
     setEditingSlot(null);
@@ -372,6 +451,20 @@ export const ScheduleSec: React.FC = () => {
             type="button"
             onClick={() => {
               haptic('light');
+              setClearAllGroups(false);
+              setClearOpen(true);
+            }}
+            className="h-8 px-3 rounded-lg surface-elevated text-ink-3 hover:text-ink text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+            title="Очистить расписание недели"
+          >
+            <Eraser size={12} />
+            <span className="hidden sm:inline">Очистить</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              haptic('light');
               setBreakOpen(true);
             }}
             className="h-8 px-3 rounded-lg surface-elevated text-ink-3 hover:text-ink text-xs font-medium flex items-center gap-1.5 cursor-pointer"
@@ -425,12 +518,20 @@ export const ScheduleSec: React.FC = () => {
           loading ? 'opacity-50 pointer-events-none' : ''
         }`}
       >
-        {DAYS.map((day) => (
+        {DAYS.map((day) => {
+          const holiday = holidayDays.includes(day);
+          return (
           <div key={day} className="surface rounded-2xl divide-y divide-ov/[0.05] overflow-hidden">
             <div className="px-4 py-2.5 bg-inset text-xs font-semibold text-ink flex items-center justify-between">
               <span>{DAY_FULL_NAMES[day]}</span>
               <span className="text-[11px] font-mono text-ink-6">{day}</span>
             </div>
+            {dayNotices[day] && (
+              <div className={`px-4 py-2 text-[11px] ${holiday ? 'text-warn bg-amber-500/10' : 'text-ink-5'}`}>
+                {holiday ? `Каникулы: ${dayNotices[day]}` : dayNotices[day]}
+                {holiday ? ' · пары в этот день не ставятся' : ''}
+              </div>
+            )}
 
             <div className="divide-y divide-ov/[0.05]">
               {[1, 2, 3, 4, 5, 6].map((pairNo) => {
@@ -460,7 +561,14 @@ export const ScheduleSec: React.FC = () => {
                             {pair.subjectName}
                           </div>
                           <div className="text-[11px] text-ink-6 font-mono tabular-nums mt-0.5">
-                            {times.start}–{times.end} · {pair.lessonType} · ауд. {pair.room}
+                            {times.start}–{times.end} · {pair.lessonType} · ауд.{' '}
+                            {pair.previousRoom && pair.previousRoom !== pair.room ? (
+                              <>
+                                <span className="line-through">{pair.previousRoom}</span> {pair.room}
+                              </>
+                            ) : (
+                              pair.room
+                            )}
                           </div>
                         </div>
                       </div>
@@ -474,7 +582,12 @@ export const ScheduleSec: React.FC = () => {
                             {pair.replacementNote || 'Замена'}
                           </span>
                         )}
-                        {pair.status !== 'replaced' && pair.replacementNote && (
+                        {(pair.replacementNote || '').toUpperCase().includes('ИТО') && (
+                          <span className="px-1.5 py-0.5 rounded-md bg-amber-500/20 text-amber-200 text-[10px] font-bold tracking-wide">
+                            ИТО
+                          </span>
+                        )}
+                        {pair.status !== 'replaced' && pair.replacementNote && !(pair.replacementNote || '').toUpperCase().includes('ИТО') && (
                           <span className="text-[11px] text-warn">{pair.replacementNote}</span>
                         )}
                         <Edit3 size={12} className="text-ink-7" />
@@ -498,7 +611,8 @@ export const ScheduleSec: React.FC = () => {
               })}
             </div>
           </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* Edit Pair Modal */}
@@ -550,10 +664,37 @@ export const ScheduleSec: React.FC = () => {
               <input
                 type="text"
                 value={modalRoom}
-                onChange={(e) => setModalRoom(e.target.value)}
+                onChange={(e) => {
+                  setModalRoom(e.target.value);
+                  if (modalRoomChanged && modalPrevRoom && e.target.value.trim() === modalPrevRoom) {
+                    setModalRoomChanged(false);
+                  }
+                }}
                 placeholder="415"
                 className="w-full text-xs p-2.5 rounded-xl input-calm font-mono"
               />
+              {modalRoomChanged && modalPrevRoom && (
+                <div className="text-[11px] text-ink-5 mt-1">
+                  Было: <span className="line-through">{modalPrevRoom}</span>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const current = modalRoom.trim();
+                  if (!current) {
+                    showToast('Сначала укажите текущую аудиторию', 'error');
+                    return;
+                  }
+                  setModalPrevRoom(modalPrevRoom && modalRoomChanged ? modalPrevRoom : current);
+                  setModalRoom('');
+                  setModalRoomChanged(true);
+                  haptic('selection');
+                }}
+                className="mt-1.5 w-full py-2 rounded-xl surface-elevated text-ink-3 text-xs font-medium cursor-pointer"
+              >
+                Поменялась аудитория
+              </button>
             </div>
           </div>
 
@@ -591,7 +732,7 @@ export const ScheduleSec: React.FC = () => {
               ))}
             </div>
 
-            {modalStatus === 'replaced' && (
+            {(modalStatus === 'replaced' || modalStatus === 'canceled') && (
               <input
                 type="text"
                 value={modalNote}
@@ -657,17 +798,166 @@ export const ScheduleSec: React.FC = () => {
       </Modal>
 
       <Modal
+        isOpen={clearOpen}
+        onClose={() => setClearOpen(false)}
+        title="Очистить расписание"
+        subtitle={`Неделя ${activeWeek}`}
+        maxWidth="sm"
+      >
+        <div className="space-y-3.5">
+          <p className="text-xs text-ink-5 leading-relaxed">
+            Пары выбранной недели будут удалены. Каникулы и метки дней останутся.
+          </p>
+          <label className="flex items-center gap-2 text-xs text-ink-3 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={clearAllGroups}
+              onChange={(e) => setClearAllGroups(e.target.checked)}
+              className="rounded"
+            />
+            Очистить у всех групп потока
+          </label>
+          {!clearAllGroups && (
+            <p className="text-[11px] text-ink-6">Будет очищена только группа {activeGroup}.</p>
+          )}
+          <div className="flex gap-2 pt-1">
+            <button
+              type="button"
+              disabled={clearBusy}
+              onClick={() => void handleClearWeek()}
+              className="flex-1 py-2.5 bg-rose-500/20 text-rose-200 border border-rose-500/30 font-semibold rounded-xl text-xs cursor-pointer disabled:opacity-50"
+            >
+              {clearBusy ? 'Очищаем…' : 'Очистить'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setClearOpen(false)}
+              className="px-4 py-2.5 surface-elevated text-ink-4 font-medium rounded-xl text-xs cursor-pointer"
+            >
+              Отмена
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
         isOpen={breakOpen}
-        onClose={() => setBreakOpen(false)}
+        onClose={() => {
+          setBreakOpen(false);
+          setEditBreak(null);
+        }}
         title="Каникулы / отмена"
         subtitle={`Группа ${activeGroup} · неделя ${activeWeek}`}
         maxWidth="sm"
       >
         <div className="space-y-3.5">
           <p className="text-xs text-ink-5 leading-relaxed">
-            Комментарий появится как метка дней. Можно указать даты (например 28.12–11.01) или
-            отменить пары текущей учебной недели.
+            В дни каникул нельзя ставить пары, студенты увидят «каникулы». Можно указать даты
+            или закрыть текущую учебную неделю.
           </p>
+          {breaks.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-[11px] text-ink-5">Действующие периоды</div>
+              {breaks.map((b) => (
+                <div key={`${b.groupName}-${b.dateFrom}-${b.text}`} className="surface-inset rounded-xl px-3 py-2 space-y-1.5">
+                  <div className="text-xs text-ink font-medium">{b.text}</div>
+                  <div className="text-[11px] text-ink-6">
+                    {formatDateRu(b.dateFrom)} — {formatDateRu(b.dateTo)} · {b.groupName}
+                  </div>
+                  {editBreak && editBreak.dateFrom === b.dateFrom && editBreak.text === b.text && editBreak.groupName === b.groupName ? (
+                    <div className="space-y-2 pt-1">
+                      <input
+                        value={editBreakText}
+                        onChange={(e) => setEditBreakText(e.target.value)}
+                        className="w-full text-xs p-2 rounded-xl input-calm"
+                      />
+                      <div className="grid grid-cols-2 gap-2">
+                        <SiteDateField value={editBreakFrom} onChange={setEditBreakFrom} />
+                        <SiteDateField value={editBreakTo} onChange={setEditBreakTo} min={editBreakFrom || undefined} />
+                      </div>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          className="flex-1 py-2 rounded-xl bg-inverse text-on-inverse text-xs font-semibold cursor-pointer"
+                          onClick={() => {
+                            void (async () => {
+                              try {
+                                await updateScheduleBreakApi({
+                                  group: b.groupName,
+                                  text: b.text,
+                                  dateFrom: b.dateFrom,
+                                  dateTo: b.dateTo,
+                                  newDateFrom: editBreakFrom,
+                                  newDateTo: editBreakTo,
+                                  newText: editBreakText,
+                                });
+                                setEditBreak(null);
+                                await loadBreaks();
+                                await loadWeek(activeWeek);
+                                void loadScheduleWeek(activeWeek);
+                                showToast('Период обновлён', 'success');
+                              } catch (e) {
+                                showToast(e instanceof ApiError ? e.message : 'Не удалось изменить', 'error');
+                              }
+                            })();
+                          }}
+                        >
+                          Сохранить
+                        </button>
+                        <button
+                          type="button"
+                          className="px-3 py-2 rounded-xl surface-elevated text-xs cursor-pointer"
+                          onClick={() => setEditBreak(null)}
+                        >
+                          Отмена
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        className="text-[11px] text-ink-3 cursor-pointer"
+                        onClick={() => {
+                          setEditBreak(b);
+                          setEditBreakFrom(b.dateFrom);
+                          setEditBreakTo(b.dateTo);
+                          setEditBreakText(b.text);
+                        }}
+                      >
+                        Изменить
+                      </button>
+                      <button
+                        type="button"
+                        className="text-[11px] text-rose-300 cursor-pointer"
+                        onClick={() => {
+                          void (async () => {
+                            if (!window.confirm('Удалить этот период?')) return;
+                            try {
+                              await deleteScheduleBreakApi({
+                                group: b.groupName,
+                                text: b.text,
+                                dateFrom: b.dateFrom,
+                                dateTo: b.dateTo,
+                              });
+                              await loadBreaks();
+                              await loadWeek(activeWeek);
+                              void loadScheduleWeek(activeWeek);
+                              showToast('Период удалён', 'info');
+                            } catch (e) {
+                              showToast(e instanceof ApiError ? e.message : 'Не удалось удалить', 'error');
+                            }
+                          })();
+                        }}
+                      >
+                        Удалить
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
           <div>
             <label className="text-[11px] text-ink-5 block mb-1">Комментарий</label>
             <input
@@ -698,7 +988,16 @@ export const ScheduleSec: React.FC = () => {
               onChange={(e) => setBreakCancelPairs(e.target.checked)}
               className="rounded"
             />
-            Отменить все пары на учебной неделе {activeWeek}
+            Отменить пары в выбранные дни
+          </label>
+          <label className="flex items-center gap-2 text-xs text-ink-3 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={breakAllGroups}
+              onChange={(e) => setBreakAllGroups(e.target.checked)}
+              className="rounded"
+            />
+            Применить ко всем группам потока
           </label>
           <div className="flex gap-2 pt-1">
             <button

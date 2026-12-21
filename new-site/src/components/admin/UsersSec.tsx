@@ -7,10 +7,12 @@ import { SiteSelect } from '../common/SiteSelect';
 import { SiteCheckbox } from '../common/SiteCheckbox';
 import { Modal } from '../common/Modal';
 import { JoinPanel } from './JoinPanel';
-import { TeacherSubjectsPicker } from './TeacherSubjectsPicker';
 import { GroupMultiPicker } from './GroupMultiPicker';
 import {
-  setTeacherSubjectsApi,
+  setTeacherCatalogDisciplinesApi,
+  fetchTeacherCatalogDisciplinesApi,
+  fetchDisciplinesApi,
+  type CatalogDiscipline,
   updateStudentApi,
   createStudentApi,
   setCuratorGroupsApi,
@@ -19,7 +21,6 @@ import {
   fetchTeachers,
   fetchAdmins,
   fetchAllUsers,
-  fetchSubjects,
   downloadTeacherCodesXlsx,
   ensureLoginApi,
   bulkAddStudentsApi,
@@ -34,8 +35,6 @@ import {
   type ExpulsionNotice,
 } from '../../api';
 import { fetchRoleDefs } from '../../api/owner';
-import type { Subject } from '../../types';
-
 const EXPULSION_BLOCKED_ROLES = new Set([
   'admin',
   'uch_otdel',
@@ -130,7 +129,6 @@ export const UsersSec: React.FC<UsersSecProps> = ({ initialTab = 'students' }) =
   const {
     students,
     teachers,
-    subjects,
     activeGroup,
     allowedGroups,
     streams,
@@ -226,10 +224,9 @@ export const UsersSec: React.FC<UsersSecProps> = ({ initialTab = 'students' }) =
   /** Все роли пользователя (мультироль). */
   const [editRoles, setEditRoles] = useState<string[]>(['student']);
   const [editGroup, setEditGroup] = useState<string>('');
-  const [pickedSubjects, setPickedSubjects] = useState<number[]>([]);
+  const [pickedDisciplines, setPickedDisciplines] = useState<number[]>([]);
+  const [catalog, setCatalog] = useState<CatalogDiscipline[]>([]);
   const [pickedCuratorGroups, setPickedCuratorGroups] = useState<string[]>([]);
-  /** Все предметы всех групп — для назначения преподавателю по группам. */
-  const [allSubjects, setAllSubjects] = useState<Subject[]>(subjects);
 
   const [activeExpulsion, setActiveExpulsion] = useState<ExpulsionNotice | null>(null);
   const [showExpulsionForm, setShowExpulsionForm] = useState(false);
@@ -251,17 +248,17 @@ export const UsersSec: React.FC<UsersSecProps> = ({ initialTab = 'students' }) =
   useEffect(() => {
     if (!isSuperAdmin) return;
     let cancelled = false;
-    void fetchSubjects()
+    void fetchDisciplinesApi()
       .then((list) => {
-        if (!cancelled) setAllSubjects(list);
+        if (!cancelled) setCatalog(list);
       })
       .catch(() => {
-        if (!cancelled) setAllSubjects(subjects);
+        if (!cancelled) setCatalog([]);
       });
     return () => {
       cancelled = true;
     };
-  }, [isSuperAdmin, subjects]);
+  }, [isSuperAdmin]);
 
   useEffect(() => {
     if (activeGroup) {
@@ -269,15 +266,6 @@ export const UsersSec: React.FC<UsersSecProps> = ({ initialTab = 'students' }) =
       setBulkStudentGroup(activeGroup);
     }
   }, [activeGroup]);
-
-  /** Предметы по группам — уч. отдел выбирает, где именно преподаёт. */
-  const subjectsByGroup = useMemo(() => {
-    const list = [...allSubjects].sort((a, b) => {
-      const g = (a.groupName || '').localeCompare(b.groupName || '', 'ru');
-      return g || a.name.localeCompare(b.name, 'ru');
-    });
-    return list;
-  }, [allSubjects]);
 
   const openCard = (u: User) => {
     const enriched =
@@ -296,8 +284,10 @@ export const UsersSec: React.FC<UsersSecProps> = ({ initialTab = 'students' }) =
     if (u.isVip && !seed.includes('vip')) seed.push('vip');
     setEditRoles([...new Set(seed)]);
     setEditGroup(u.groupName);
-    const linked = (enriched as User & { subjects?: { id: number }[] }).subjects || [];
-    setPickedSubjects(linked.map((s) => s.id));
+    setPickedDisciplines(catalog.filter((d) => d.teacherIds.includes(u.id)).map((d) => d.id));
+    void fetchTeacherCatalogDisciplinesApi(u.id)
+      .then(setPickedDisciplines)
+      .catch(() => undefined);
     setPickedCuratorGroups((u as User & { curatorGroups?: string[] }).curatorGroups || []);
     if (!EXPULSION_BLOCKED_ROLES.has(u.role)) {
       void getAdminExpulsionApi(u.id)
@@ -800,7 +790,7 @@ export const UsersSec: React.FC<UsersSecProps> = ({ initialTab = 'students' }) =
         selected.role === 'uch_otdel' ||
         selected.role === 'director'
       ) {
-        await setTeacherSubjectsApi(selected.id, pickedSubjects);
+        await setTeacherCatalogDisciplinesApi(selected.id, pickedDisciplines);
       }
       if (isSuperAdmin) {
         await setCuratorGroupsApi(selected.id, pickedCuratorGroups);
@@ -1530,15 +1520,40 @@ export const UsersSec: React.FC<UsersSecProps> = ({ initialTab = 'students' }) =
               editRoles.includes('director')) && (
               <div className="space-y-1.5">
                 <div className="text-[11px] text-ink-5">
-                  Дисциплины и группы преподавателя
-                  <span className="text-ink-6 font-normal"> — выберите предмет и группы</span>
+                  Дисциплины, которые может преподавать
+                  <span className="text-ink-6 font-normal"> — группы назначаются в «Потоки и группы»</span>
                 </div>
-                <TeacherSubjectsPicker
-                  subjects={subjectsByGroup}
-                  picked={pickedSubjects}
-                  onChange={setPickedSubjects}
-                  teacherId={selected.id}
-                />
+                <div className="max-h-56 overflow-y-auto rounded-xl surface-inset divide-y divide-ov/[0.05]">
+                  {catalog.length === 0 ? (
+                    <div className="px-3 py-2 text-[11px] text-ink-6">Справочник дисциплин пуст</div>
+                  ) : (
+                    catalog.map((d) => {
+                      const on = pickedDisciplines.includes(d.id);
+                      return (
+                        <button
+                          key={d.id}
+                          type="button"
+                          onClick={() =>
+                            setPickedDisciplines((prev) =>
+                              on ? prev.filter((id) => id !== d.id) : [...prev, d.id],
+                            )
+                          }
+                          className="w-full px-3 py-2 flex items-center gap-2 text-left cursor-pointer"
+                        >
+                          <SiteCheckbox
+                            checked={on}
+                            onChange={() =>
+                              setPickedDisciplines((prev) =>
+                                on ? prev.filter((id) => id !== d.id) : [...prev, d.id],
+                              )
+                            }
+                          />
+                          <span className="text-xs text-ink truncate">{d.name}</span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
               </div>
             )}
             {isSuperAdmin && (editRoles.includes('curator') || selected.role === 'curator') && (
@@ -1551,7 +1566,7 @@ export const UsersSec: React.FC<UsersSecProps> = ({ initialTab = 'students' }) =
                 </div>
                 <p className="text-[10px] text-ink-6 leading-snug">
                   В курируемых группах куратор видит журнал целиком (все дисциплины). В остальных группах — только те
-                  дисциплины, которые ему назначены в «Дисциплины и группы преподавателя».
+                  дисциплины, которые ему назначены в «Потоки и группы».
                 </p>
                 <GroupMultiPicker
                   streams={streams}

@@ -259,34 +259,76 @@ def lesson_belongs_to_teacher(lesson: ScheduleItem, aliases: list[str], subject_
     return False
 
 
+def _joint_pair_key(raw: dict) -> tuple | None:
+    """Ключ склейки: одна дата, одно время, одна аудитория. Без аудитории не склеиваем."""
+    room = norm_room(raw.get("room"))
+    if not room:
+        return None
+    date_key = raw.get("date_iso") or f"{raw.get('week_num') or ''}|{raw.get('day') or ''}"
+    start = (raw.get("start_time") or "").strip()
+    end = (raw.get("end_time") or "").strip()
+    pair_no = raw.get("pair_number")
+    return (date_key, start, end, pair_no, room, raw.get("status") or "normal")
+
+
+def _merge_subjects(hit: dict, raw: dict) -> None:
+    names: list[str] = []
+    for src in (hit.get("subject_name"), raw.get("subject_name")):
+        for part in str(src or "").split(" / "):
+            name = part.strip()
+            if name and name not in names:
+                names.append(name)
+    if names:
+        hit["subject_name"] = " / ".join(names)
+
+
 def merge_joint_teacher_pairs(pairs: list[dict]) -> list[dict]:
-    """Одна лекционная пара двум группам в одно время — одна карточка с обеими группами."""
+    """Одна пара в одно время в одной аудитории — одна строка со всеми группами."""
     merged: list[dict] = []
     index: dict[tuple, dict] = {}
     for raw in pairs:
-        key = (
-            raw.get("pair_number"),
-            raw.get("date_iso"),
-            su.norm_subject(raw.get("subject_name")),
-            " ".join((raw.get("lesson_type") or "").casefold().split()),
-            norm_room(raw.get("room")),
-            " ".join((raw.get("teacher") or "").casefold().replace("ё", "е").split()),
-            raw.get("status") or "normal",
-        )
+        key = _joint_pair_key(raw)
+        group = (raw.get("group_name") or "").strip()
+        if key is None:
+            item = dict(raw)
+            item["groups"] = list(raw.get("groups") or ([group] if group else []))
+            merged.append(item)
+            continue
         hit = index.get(key)
-        group = raw.get("group_name") or ""
         if hit is None:
             item = dict(raw)
-            item["groups"] = [group] if group else []
+            item["groups"] = list(raw.get("groups") or ([group] if group else []))
             index[key] = item
             merged.append(item)
             continue
         groups = hit.setdefault("groups", [hit.get("group_name") or ""])
-        if group and group not in groups:
-            groups.append(group)
-            groups.sort()
-            hit["group_name"] = ", ".join(g for g in groups if g)
+        extra = list(raw.get("groups") or ([group] if group else []))
+        for g in extra:
+            if g and g not in groups:
+                groups.append(g)
+        groups[:] = [g for g in groups if g]
+        groups.sort()
+        hit["group_name"] = ", ".join(groups)
+        _merge_subjects(hit, raw)
     return merged
+
+
+def merge_teacher_search_items(items: list[dict]) -> list[dict]:
+    """Склеить совместные пары внутри каждого дня, сохранив порядок дней."""
+    by_day: dict[str, list[dict]] = {}
+    order: list[str] = []
+    for raw in items:
+        key = str(raw.get("date_iso") or f"{raw.get('week_num') or ''}|{raw.get('day') or ''}")
+        if key not in by_day:
+            by_day[key] = []
+            order.append(key)
+        by_day[key].append(raw)
+    out: list[dict] = []
+    for key in order:
+        day_items = merge_joint_teacher_pairs(by_day[key])
+        day_items.sort(key=lambda p: (p.get("pair_number") or 0, p.get("group_name") or ""))
+        out.extend(day_items)
+    return out
 
 
 async def _teacher_aliases_for_query(db: AsyncSession, q: str, stream_id: int) -> set[str]:
@@ -353,16 +395,16 @@ async def find_by_teacher(
     if week is not None:
         monday, _ = su.week_bounds(week)
         days = [monday + timedelta(days=i) for i in range(7)]
-        return await _teacher_pairs_on_days(
+        return merge_teacher_search_items(await _teacher_pairs_on_days(
             db, groups, aliases, days, limit=limit, skip_canceled=False
-        )
+        ))
 
     if days_ahead is not None:
         today = su.now().date()
         days = [today + timedelta(days=i) for i in range(max(1, days_ahead) + 1)]
-        return await _teacher_pairs_on_days(
+        return merge_teacher_search_items(await _teacher_pairs_on_days(
             db, groups, aliases, days, limit=limit, skip_canceled=True
-        )
+        ))
 
     stmt = select(ScheduleItem).where(ScheduleItem.group_name.in_(groups))
     items = (await db.execute(stmt.order_by(ScheduleItem.week_num, ScheduleItem.day, ScheduleItem.pair_number))).scalars().all()
@@ -375,7 +417,7 @@ async def find_by_teacher(
         out.append(_pair_dict(it))
         if len(out) >= limit:
             break
-    return out
+    return merge_teacher_search_items(out)
 
 
 async def teacher_week_schedule(db: AsyncSession, user: User, week: int) -> dict:
@@ -490,4 +532,89 @@ def free_rooms_text(payload: dict) -> str:
         for o in occupied[:40]:
             groups = ", ".join(o.get("groups") or [o.get("group", "")])
             lines.append(f"• {o['room']} — {groups}: {o.get('subject', '')}")
+    return "\n".join(lines)
+
+
+DAY_FULL = {
+    "ПН": "Понедельник",
+    "ВТ": "Вторник",
+    "СР": "Среда",
+    "ЧТ": "Четверг",
+    "ПТ": "Пятница",
+    "СБ": "Суббота",
+    "ВС": "Воскресенье",
+}
+WEEK_DAY_CODES = ("ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ")
+
+
+def is_teacher_bot(user: User | None) -> bool:
+    return bool(user) and (getattr(user, "role", None) or "").strip().lower() in ("teacher", "curator")
+
+
+def teacher_pair_line_html(p: dict) -> str:
+    groups = ", ".join(g for g in (p.get("groups") or [p.get("group_name") or ""]) if g)
+    room = f" · ауд. {su.esc(p.get('room') or '')}" if p.get("room") else ""
+    status = p.get("status") or "normal"
+    mark = ""
+    if status == "canceled":
+        mark = " · отмена"
+    elif status == "replaced":
+        mark = " · замена"
+    note = (p.get("replacement_note") or "").strip()
+    extra = f"\n  {su.esc(note)}" if note and note.upper() != "ИТО" else ("\n  ИТО" if note.upper() == "ИТО" else "")
+    return (
+        f"• <b>{p.get('pair_number')} пара</b> ({su.esc(p.get('time_str') or '')}){room}{mark}\n"
+        f"  {su.esc(p.get('subject_name') or '—')} · {su.esc(groups)}"
+        + extra
+    )
+
+
+def days_map_from_items(items: list[dict]) -> dict[str, list[dict]]:
+    days = {code: [] for code in WEEK_DAY_CODES}
+    for p in items:
+        code = p.get("day") or ""
+        if code in days:
+            days[code].append(p)
+    for code in days:
+        days[code].sort(key=lambda x: (x.get("pair_number") or 0, x.get("group_name") or ""))
+    return days
+
+
+def teacher_week_html(title: str, week: int, days_map: dict[str, list[dict]], monday_iso: str) -> str:
+    monday = su.parse_iso(monday_iso)
+    sunday = su.iso(monday + timedelta(days=6))
+    lines = [
+        f"👩‍🏫 <b>{su.esc(title)}</b>",
+        f"Неделя {week} · {su.fmt_dmy(monday_iso)} — {su.fmt_dmy(sunday)}",
+        "",
+    ]
+    for i, code in enumerate(WEEK_DAY_CODES):
+        day_iso = su.iso(monday + timedelta(days=i))
+        pairs = days_map.get(code) or []
+        lines.append(f"<b>{DAY_FULL[code]} · {su.fmt_dmy(day_iso)}</b>")
+        if not pairs:
+            lines.append("Пар нет")
+        else:
+            for p in pairs:
+                lines.append(teacher_pair_line_html(p))
+        lines.append("")
+    return "\n".join(lines).strip()
+
+
+def teacher_day_html(title: str, day_iso: str, pairs: list[dict]) -> str:
+    try:
+        code = WEEKDAYS_RU[su.parse_iso(day_iso).weekday()]
+        day_name = DAY_FULL.get(code, code)
+    except Exception:
+        day_name = day_iso
+    lines = [
+        f"👩‍🏫 <b>{su.esc(title)}</b>",
+        f"{day_name} · {su.fmt_dmy(day_iso)}",
+        "",
+    ]
+    if not pairs:
+        lines.append("Пар нет.")
+    else:
+        for p in pairs:
+            lines.append(teacher_pair_line_html(p))
     return "\n".join(lines)

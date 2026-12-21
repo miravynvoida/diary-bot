@@ -17,18 +17,25 @@ router = Router()
 def cabinet_text(u: User, avg, debts) -> str:
     q = "🌙 включена — напоминания о паре не приходят во время занятий" if u.quiet_mode else "🔔 выключена"
     mode = {"instant": "⚡ мгновенно", "batch_3h": "📦 сводка раз в 3 часа", "off": "🔕 отключены"}.get(u.notification_mode, u.notification_mode)
+    teacher = (u.role or "").strip().lower() in ("teacher", "curator")
+    extra = ""
+    if not teacher:
+        extra = (
+            f"• ДЗ на завтра: {'вкл' if u.notify_hw_tomorrow else 'выкл'} ({u.notify_hw_tomorrow_time})\n"
+            f"• Утренний опрос: {'вкл' if getattr(u, 'notify_attendance', False) else 'выкл'}\n"
+        )
+    grades = "" if teacher or avg is None else f"• Средний балл: <b>{avg:.2f}</b> | Н: <b>{debts}</b>\n"
     return (
         f"👤 <b>Личный кабинет</b>\n\n"
         f"• ФИО: <b>{u.full_name}</b>\n"
         f"• Группа: <b>{u.group_name}</b>\n"
         f"• Статус: {role_str(u)}\n"
-        + (f"• Средний балл: <b>{avg:.2f}</b> | Н: <b>{debts}</b>\n" if avg is not None else "")
+        + grades
         + "\n<b>⚙️ Уведомления:</b>\n"
         f"• «Через N мин — пара»: {'вкл' if u.notify_next_pair else 'выкл'} ({u.notify_next_pair_min} мин)\n"
         f"• Расписание на завтра: {'вкл' if u.notify_tomorrow else 'выкл'} ({u.notify_tomorrow_time})\n"
-        f"• ДЗ на завтра: {'вкл' if u.notify_hw_tomorrow else 'выкл'} ({u.notify_hw_tomorrow_time})\n"
-        f"• Утренний опрос: {'вкл' if getattr(u, 'notify_attendance', False) else 'выкл'}\n"
-        f"• Оценки: {mode}\n"
+        + extra
+        + f"• Оценки: {mode}\n"
         f"• Тихая пара: {q}\n\n"
         f"🔒 <i>Важные уведомления (замены, метки дня) приходят всегда.</i>\n"
         f"📱 Продвинутые настройки — в Mini App «Дневник»."

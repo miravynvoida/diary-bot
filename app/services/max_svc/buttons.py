@@ -43,7 +43,7 @@ def _is_diary_button(cell: dict) -> bool:
     if cell.get("type") == "open_app":
         return True
     text = (cell.get("text") or "").lower()
-    return "дневник" in text and cell.get("type") in ("link", "callback", "open_app")
+    return (("дневник" in text) or ("кабинет" in text)) and cell.get("type") in ("link", "callback", "open_app")
 
 
 def ensure_open_app_button(attachments: list) -> None:
@@ -140,8 +140,22 @@ def render_max_keyboard(buttons: Sequence[Sequence["NotifyButton"]] | None) -> l
     return [{"type": "inline_keyboard", "payload": {"buttons": rows}}]
 
 
-def menu_keyboard() -> list:
+def menu_keyboard(user=None) -> list:
+    from app.services.campus_schedule import is_teacher_bot
     from app.services.notify import NotifyButton
+
+    if is_teacher_bot(user):
+        return render_max_keyboard([
+            [
+                NotifyButton(text="📅 Расписание", callback="max:sch"),
+                NotifyButton(text="🚪 Кампус", callback="max:camp"),
+            ],
+            [
+                NotifyButton(text="✉️ Почта", callback="max:mail"),
+                NotifyButton(text="🔗 Код /auth", callback="max:tgcode"),
+            ],
+            [NotifyButton(text="📱 Открыть кабинет", open_app=True)],
+        ]) or []
     return render_max_keyboard([
         [
             NotifyButton(text="📅 Расписание", callback="max:sch"),
@@ -164,14 +178,41 @@ def home_row() -> list:
     return [NotifyButton(text="🏠 Главное меню", callback="max:home")]
 
 
-def sch_menu_keyboard(today_iso: str, tomorrow_iso: str) -> list:
+def sch_menu_keyboard(today_iso: str, tomorrow_iso: str, *, teacher: bool = False) -> list:
     from app.services.notify import NotifyButton
-    return render_max_keyboard([
+    rows = [
         [
             NotifyButton(text="📅 Сегодня", callback=f"max:sch:d:{today_iso}"),
             NotifyButton(text="📅 Завтра", callback=f"max:sch:d:{tomorrow_iso}"),
         ],
         [NotifyButton(text="🗓 Выбрать день", callback="max:sch:cal")],
+    ]
+    if teacher:
+        rows.append([NotifyButton(text="📆 Неделя", callback="max:sch:week")])
+    rows.append(home_row())
+    return render_max_keyboard(rows) or []
+
+
+def teacher_week_keyboard(week: int, *, prefix: str = "max:sch:w") -> list:
+    from app.services.notify import NotifyButton
+    prev_w = max(1, week - 1)
+    next_w = week + 1
+    back = "max:camp" if prefix.startswith("max:camp") else "max:sch"
+    back_text = "◀ Кампус" if prefix.startswith("max:camp") else "◀ К расписанию"
+    return render_max_keyboard([
+        [
+            NotifyButton(text="◀ Пред. неделя", callback=f"{prefix}:{prev_w}"),
+            NotifyButton(text="След. неделя ▶", callback=f"{prefix}:{next_w}"),
+        ],
+        [NotifyButton(text=back_text, callback=back)],
+        home_row(),
+    ]) or []
+
+
+def campus_menu_keyboard() -> list:
+    from app.services.notify import NotifyButton
+    return render_max_keyboard([
+        [NotifyButton(text="👩‍🏫 Пары преподавателя", callback="max:camp:teacher")],
         home_row(),
     ]) or []
 

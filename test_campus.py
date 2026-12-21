@@ -342,6 +342,13 @@ async def main():
         assert math_k and all(p["teacher"] == "Квасова А.С." for p in math_k), math_k
         assert not any(p["pair_number"] == 2 for p in math_k), math_k
 
+        # поиск: совместная лекция двух групп — одна строка по аудитории и времени
+        r = await c.get("/api/campus/teachers/search", params={"q": "Иванова", "week": 1}, headers=a_stud)
+        assert r.status_code == 200, r.text
+        found = [p for p in r.json()["items"] if p["pair_number"] == 2]
+        assert len(found) == 1, found
+        assert set(found[0].get("groups") or []) == {"Р 26-1", "Р 26-2"}, found[0]
+
     print("✅ Campus isolation (free/search/teachers/materials) — OK")
 
 

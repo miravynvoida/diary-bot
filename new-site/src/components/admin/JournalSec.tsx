@@ -178,6 +178,7 @@ export const JournalSec: React.FC<JournalSecProps> = ({
     addLesson,
     updateLesson,
     deleteLesson,
+    clearLessonGrades,
     loadJournal,
     journalLoading,
     isTeacher,
@@ -541,7 +542,7 @@ export const JournalSec: React.FC<JournalSecProps> = ({
         res.created > 0
           ? `Добавлено колонок: ${res.created} (уже было: ${res.skipped})`
           : res.scanned === 0
-            ? 'В расписании нет прошедших пар этого предмета'
+            ? 'В расписании нет пар этого предмета'
             : `Новых колонок нет (уже есть: ${res.skipped})`,
         res.created > 0 ? 'success' : 'info'
       );
@@ -671,6 +672,20 @@ export const JournalSec: React.FC<JournalSecProps> = ({
     showToast('Занятие удалено из журнала', 'info');
   };
 
+  const handleClearLessonGrades = async (lesson?: Lesson | null) => {
+    const target = lesson || editingLesson;
+    if (!target) return;
+    if (!window.confirm('Очистить все оценки этой колонки? Сама пара останется в журнале.')) return;
+    const ok = await clearLessonGrades(target.id);
+    if (!ok) return;
+    showToast('Оценки колонки очищены', 'success');
+  };
+
+  const handleSavePending = async () => {
+    if (fillLessonId != null) await handleFillSave();
+    else await saveBulkGrades();
+  };
+
   return (
     <div className="space-y-4 pb-24">
       {hideGrades && (
@@ -678,7 +693,33 @@ export const JournalSec: React.FC<JournalSecProps> = ({
           Режим старосты: сетка занятий видна, оценки скрыты и недоступны для правок.
         </div>
       )}
-      <div className="flex items-center gap-2 flex-wrap">
+      {!readOnly && pendingCount > 0 && (
+        <div className="sticky top-2 z-30 surface p-2.5 rounded-2xl flex items-center justify-between gap-3 border border-ov/[0.08]">
+          <div className="flex items-center gap-2 text-ink font-medium text-xs pl-1">
+            <Save size={15} className="text-ink-4" />
+            <span>Несохранённых оценок:</span>
+            <span className="font-mono tabular-nums font-semibold">{pendingCount}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={clearPendingBulkGrades}
+              className="px-3 py-1.5 rounded-xl surface-elevated text-ink-4 hover:text-ink font-medium text-xs cursor-pointer"
+            >
+              Отмена
+            </button>
+            <button
+              type="button"
+              disabled={fillSaving}
+              onClick={() => void handleSavePending()}
+              className="px-4 py-1.5 rounded-xl bg-inverse hover:bg-inverse-hover text-on-inverse font-semibold text-xs cursor-pointer disabled:opacity-50"
+            >
+              {fillSaving ? '…' : 'Сохранить'}
+            </button>
+          </div>
+        </div>
+      )}
+      <div className="flex flex-col sm:flex-row sm:items-center gap-2">
         <SiteSelect
           value={String(selectedSubjectId || '')}
           onChange={(v) => {
@@ -690,11 +731,11 @@ export const JournalSec: React.FC<JournalSecProps> = ({
             label: `${pinnedSubjectIds.includes(s.id) ? '📌 ' : ''}${s.name}`,
           }))}
           placeholder={journalSubjects.length ? 'Предмет' : 'Нет закреплённых предметов'}
-          className="flex-1 min-w-0"
+          className="w-full sm:flex-1 min-w-0"
           disabled={journalSubjects.length === 0}
         />
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
           {selectedSubjectId > 0 && (
             <button
               type="button"
@@ -750,6 +791,16 @@ export const JournalSec: React.FC<JournalSecProps> = ({
           </button>
           {!readOnly && (
             <>
+              <button
+                type="button"
+                disabled={pendingCount === 0 || fillSaving}
+                onClick={() => void handleSavePending()}
+                className="h-9 px-3 bg-inverse hover:bg-inverse-hover disabled:opacity-40 text-on-inverse rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                title="Сохранить оценки"
+              >
+                <Save size={13} />
+                Сохранить{pendingCount > 0 ? ` (${pendingCount})` : ''}
+              </button>
               <button
                 onClick={openAddLesson}
                 className="h-9 px-3 bg-inverse hover:bg-inverse-hover text-on-inverse rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
@@ -894,6 +945,14 @@ export const JournalSec: React.FC<JournalSecProps> = ({
                   aria-label="Редактировать занятие"
                 >
                   <Edit3 size={14} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleClearLessonGrades(fillLesson)}
+                  className="h-8 px-2.5 rounded-xl surface-elevated text-ink-4 hover:text-ink text-[11px] font-medium cursor-pointer"
+                  title="Очистить оценки колонки"
+                >
+                  Очистить
                 </button>
                 <button
                   type="button"
@@ -1059,7 +1118,7 @@ export const JournalSec: React.FC<JournalSecProps> = ({
                             e.stopPropagation();
                             openEditLesson(lesson);
                           }}
-                          className="opacity-0 group-hover:opacity-70 transition-opacity p-0.5 rounded hover:bg-ov/[0.08] cursor-pointer"
+                          className="opacity-70 sm:opacity-0 sm:group-hover:opacity-70 transition-opacity p-0.5 rounded hover:bg-ov/[0.08] cursor-pointer"
                           title="Редактировать занятие"
                           aria-label="Редактировать занятие"
                         >
@@ -1235,40 +1294,6 @@ export const JournalSec: React.FC<JournalSecProps> = ({
         )}
       </AnimatePresence>
 
-      {/* Bulk Save Bar — в режиме колонки кнопки уже в шапке списка */}
-      <AnimatePresence>
-        {pendingCount > 0 && fillLessonId == null && (
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 20 }}
-            className="fixed bottom-4 left-4 right-4 z-40 max-w-md mx-auto"
-          >
-            <div className="dock-surface p-3 rounded-2xl flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-ink font-medium text-xs pl-1">
-                <Save size={15} className="text-ink-4" />
-                <span>Правок:</span>
-                <span className="font-mono tabular-nums font-semibold">{pendingCount}</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={clearPendingBulkGrades}
-                  className="px-3 py-1.5 rounded-xl surface-elevated text-ink-4 hover:text-ink font-medium text-xs cursor-pointer"
-                >
-                  Отмена
-                </button>
-                <button
-                  onClick={() => void saveBulkGrades()}
-                  className="px-4 py-1.5 rounded-xl bg-inverse hover:bg-inverse-hover text-on-inverse font-semibold text-xs cursor-pointer"
-                >
-                  Сохранить
-                </button>
-              </div>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
       {/* Lesson Modal */}
       <Modal
         isOpen={isLessonModalOpen}
@@ -1343,13 +1368,22 @@ export const JournalSec: React.FC<JournalSecProps> = ({
               {lessonSaving ? 'Сохраняем…' : 'Сохранить'}
             </button>
             {editingLesson && (
-              <button
-                onClick={() => void handleDeleteLesson()}
-                className="px-3.5 py-2.5 bg-rose-500/15 text-rose-300 border border-rose-500/25 rounded-xl text-xs hover:bg-rose-500/25 cursor-pointer"
-                aria-label="Удалить занятие"
-              >
-                <Trash2 size={15} />
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handleClearLessonGrades(editingLesson)}
+                  className="px-3 py-2.5 surface-elevated text-ink-3 border border-ov/[0.08] rounded-xl text-xs hover:text-ink cursor-pointer"
+                >
+                  Очистить оценки
+                </button>
+                <button
+                  onClick={() => void handleDeleteLesson()}
+                  className="px-3.5 py-2.5 bg-rose-500/15 text-rose-300 border border-rose-500/25 rounded-xl text-xs hover:bg-rose-500/25 cursor-pointer"
+                  aria-label="Удалить занятие"
+                >
+                  <Trash2 size={15} />
+                </button>
+              </>
             )}
           </div>
         </div>

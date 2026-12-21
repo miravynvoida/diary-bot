@@ -88,6 +88,15 @@ async def main():
     flat = [c for row in kb[0]["payload"]["buttons"] for c in row]
     assert any(c.get("type") == "callback" and c.get("payload") == "max:sch" for c in flat), flat
     assert any(c.get("type") == "callback" and c.get("payload") == "max:tgcode" for c in flat), flat
+    assert any(c.get("type") == "callback" and c.get("payload") == "max:hw" for c in flat), flat
+
+    class _Teacher:
+        role = "teacher"
+
+    tkb = menu_keyboard(_Teacher())
+    tflat = [c for row in tkb[0]["payload"]["buttons"] for c in row]
+    assert any(c.get("payload") == "max:camp" for c in tflat), tflat
+    assert not any(c.get("payload") in ("max:hw", "max:grades", "max:att") for c in tflat), tflat
 
     from app.services.max_svc.buttons import strip_open_app_buttons
     from app.services.notify import NotifyButton, html_to_max_text

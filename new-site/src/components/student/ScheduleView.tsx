@@ -28,6 +28,8 @@ type DayCode = 'ПН' | 'ВТ' | 'СР' | 'ЧТ' | 'ПТ' | 'СБ' | 'ВС';
 export const ScheduleView: React.FC = () => {
   const {
     schedulePairs,
+    scheduleDayNotices,
+    scheduleHolidayDays,
     scheduleMeta,
     scheduleWeek,
     loadScheduleWeek,
@@ -89,6 +91,8 @@ export const ScheduleView: React.FC = () => {
   const activeDayPairs = schedulePairs
     .filter((p) => p.day === selectedDayCode && p.subjectName)
     .sort((a, b) => a.pairNumber - b.pairNumber);
+  const dayNotice = scheduleDayNotices[selectedDayCode];
+  const isHolidayDay = scheduleHolidayDays.includes(selectedDayCode);
 
   const goToWeek = (week: number, day?: DayCode) => {
     void loadScheduleWeek(week);
@@ -233,12 +237,25 @@ export const ScheduleView: React.FC = () => {
           {activeDayObj.name} · {activeDayObj.fullDateStr}
         </span>
         <span className="text-xs text-ink-6">
-          {activeDayPairs.length > 0 ? `${activeDayPairs.length} пар` : 'Выходной'}
+          {isHolidayDay ? 'Каникулы' : activeDayPairs.length > 0 ? `${activeDayPairs.length} пар` : 'Выходной'}
         </span>
       </div>
 
+      {dayNotice && (
+        <div className={`px-3 py-2.5 rounded-2xl text-xs ${isHolidayDay ? 'bg-amber-500/12 text-warn' : 'surface text-ink-4'}`}>
+          {isHolidayDay ? `Каникулы: ${dayNotice}` : dayNotice}
+        </div>
+      )}
+
       {/* Schedule Pair Rows */}
-      {activeDayPairs.length > 0 ? (
+      {isHolidayDay ? (
+        <div className="text-center py-12 surface rounded-2xl space-y-1.5 px-4">
+          <div className="font-semibold text-ink text-sm">Каникулы</div>
+          <p className="text-xs text-ink-6 max-w-xs mx-auto">
+            В этот день занятий нет.
+          </p>
+        </div>
+      ) : activeDayPairs.length > 0 ? (
         <div className="surface rounded-2xl divide-y divide-ov/[0.06] overflow-hidden">
           {activeDayPairs.map((p, idx) => {
             const pairNum = p.pairNumber || idx + 1;
@@ -267,8 +284,22 @@ export const ScheduleView: React.FC = () => {
                     {p.room && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span className="text-ink-3">ауд. {p.room}</span>
+                        <span className="text-ink-3">
+                          ауд.{' '}
+                          {p.previousRoom && p.previousRoom !== p.room ? (
+                            <>
+                              <span className="line-through">{p.previousRoom}</span> {p.room}
+                            </>
+                          ) : (
+                            p.room
+                          )}
+                        </span>
                       </>
+                    )}
+                    {(p.replacementNote || '').toUpperCase().includes('ИТО') && (
+                      <span className="px-1.5 py-0.5 rounded-md bg-amber-500/20 text-amber-200 text-[10px] font-bold tracking-wide">
+                        ИТО
+                      </span>
                     )}
                   </div>
 
@@ -293,7 +324,7 @@ export const ScheduleView: React.FC = () => {
                     </div>
                   )}
 
-                  {!isReplaced && p.replacementNote && (
+                  {!isReplaced && p.replacementNote && !(p.replacementNote || '').toUpperCase().includes('ИТО') && (
                     <div className="mt-1.5 text-xs text-warn">{p.replacementNote}</div>
                   )}
 

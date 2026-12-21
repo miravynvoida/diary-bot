@@ -1,24 +1,78 @@
-import React, { useEffect, useState } from 'react';
-import { Download, Loader2, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Bookmark,
+  BookmarkPlus,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Loader2,
+  Minus,
+  Plus,
+  X,
+} from 'lucide-react';
 import { apiFetchBlob } from '../../api/client';
+import * as pdfjs from 'pdfjs-dist';
+import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
-/** Просмотр PDF/файла прямо в мини-приложении (blob + object URL) + скачивание. */
+pdfjs.GlobalWorkerOptions.workerSrc = pdfWorker;
+
+type PdfDoc = Awaited<ReturnType<typeof pdfjs.getDocument>['promise']>;
+
+type BookmarkItem = { page: number; label: string };
+
+function bookmarkKey(path: string, title: string) {
+  return `pdf_bookmarks:${path || title}`;
+}
+
+function bytesLookLikePdf(buf: ArrayBuffer | null): boolean {
+  if (!buf || buf.byteLength < 4) return false;
+  const head = new Uint8Array(buf.slice(0, 5));
+  return head[0] === 0x25 && head[1] === 0x50 && head[2] === 0x44 && head[3] === 0x46;
+}
+
+function loadBookmarks(path: string, title: string): BookmarkItem[] {
+  try {
+    const raw = localStorage.getItem(bookmarkKey(path, title));
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr)
+      ? arr
+          .map((x) => ({ page: Number(x.page), label: String(x.label || `Стр. ${x.page}`) }))
+          .filter((x) => Number.isFinite(x.page) && x.page >= 1)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Просмотр PDF в мини-приложении через canvas (iframe в WebView часто даёт белый экран). */
 export const PdfViewerModal: React.FC<{
   open: boolean;
   title: string;
-  /** Путь вида /api/files/123 или внешний https */
   path: string | null;
   onClose: () => void;
 }> = ({ open, title, path, onClose }) => {
   const [src, setSrc] = useState<string | null>(null);
+  const [bytes, setBytes] = useState<ArrayBuffer | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [mime, setMime] = useState('application/pdf');
+  const [page, setPage] = useState(1);
+  const [pages, setPages] = useState(0);
+  const [scale, setScale] = useState(1.15);
+  const [doc, setDoc] = useState<PdfDoc | null>(null);
+  const [bookmarks, setBookmarks] = useState<BookmarkItem[]>([]);
+  const [marksOpen, setMarksOpen] = useState(false);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const renderTask = useRef<{ cancel: () => void } | null>(null);
 
   useEffect(() => {
     if (!open || !path) {
       setSrc(null);
+      setBytes(null);
       setErr(null);
+      setDoc(null);
+      setPages(0);
+      setPage(1);
       return;
     }
     let alive = true;
@@ -26,12 +80,21 @@ export const PdfViewerModal: React.FC<{
     setBusy(true);
     setErr(null);
     setSrc(null);
+    setBytes(null);
+    setDoc(null);
+    setPage(1);
+    setBookmarks(loadBookmarks(path, title));
 
     const load = async () => {
       try {
         if (/^https?:\/\//i.test(path)) {
+          const res = await fetch(path);
+          if (!res.ok) throw new Error('fetch');
+          const buf = await res.arrayBuffer();
           if (!alive) return;
-          setSrc(path);
+          objectUrl = URL.createObjectURL(new Blob([buf], { type: 'application/pdf' }));
+          setSrc(objectUrl);
+          setBytes(buf);
           setMime('application/pdf');
           return;
         }
@@ -40,6 +103,14 @@ export const PdfViewerModal: React.FC<{
         objectUrl = URL.createObjectURL(blob);
         setSrc(objectUrl);
         setMime(m || blob.type || 'application/pdf');
+        const buf = await blob.arrayBuffer();
+        if (
+          (m || blob.type || '').includes('pdf') ||
+          path.toLowerCase().includes('.pdf') ||
+          bytesLookLikePdf(buf)
+        ) {
+          setBytes(buf);
+        }
       } catch {
         if (alive) setErr('Не удалось открыть файл');
       } finally {
@@ -52,12 +123,86 @@ export const PdfViewerModal: React.FC<{
       alive = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [open, path]);
+  }, [open, path, title]);
+
+  const isPdf =
+    mime.includes('pdf') ||
+    (path || '').toLowerCase().includes('.pdf') ||
+    bytesLookLikePdf(bytes);
+  const isImage = mime.startsWith('image/');
+
+  useEffect(() => {
+    if (!open || !bytes || !isPdf) return;
+    let alive = true;
+    const task = pdfjs.getDocument({ data: new Uint8Array(bytes.slice(0)) });
+    task.promise
+      .then((pdf) => {
+        if (!alive) {
+          void pdf.cleanup();
+          return;
+        }
+        setDoc(pdf);
+        setPages(pdf.numPages);
+        setPage(1);
+      })
+      .catch(() => {
+        if (alive) setErr('Не удалось разобрать PDF');
+      });
+    return () => {
+      alive = false;
+      void task.destroy();
+    };
+  }, [open, bytes, isPdf]);
+
+  useEffect(() => {
+    if (!doc || !canvasRef.current) return;
+    let cancelled = false;
+    const canvas = canvasRef.current;
+    const run = async () => {
+      try {
+        renderTask.current?.cancel();
+      } catch {
+        /* ignore */
+      }
+      const pdfPage = await doc.getPage(page);
+      if (cancelled) return;
+      const viewport = pdfPage.getViewport({ scale });
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      const ratio = window.devicePixelRatio || 1;
+      canvas.width = Math.floor(viewport.width * ratio);
+      canvas.height = Math.floor(viewport.height * ratio);
+      canvas.style.width = `${Math.floor(viewport.width)}px`;
+      canvas.style.maxWidth = '100%';
+      canvas.style.height = 'auto';
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      const task = pdfPage.render({ canvas, canvasContext: ctx, viewport });
+      renderTask.current = task;
+      try {
+        await task.promise;
+      } catch {
+        /* cancelled */
+      }
+    };
+    void run();
+    return () => {
+      cancelled = true;
+      try {
+        renderTask.current?.cancel();
+      } catch {
+        /* ignore */
+      }
+    };
+  }, [doc, page, scale]);
+
+  const persistMarks = (next: BookmarkItem[]) => {
+    setBookmarks(next);
+    if (path) localStorage.setItem(bookmarkKey(path, title), JSON.stringify(next));
+  };
+
+  const marked = useMemo(() => bookmarks.some((b) => b.page === page), [bookmarks, page]);
 
   if (!open) return null;
-
-  const isPdf = mime.includes('pdf') || (path || '').toLowerCase().endsWith('.pdf');
-  const isImage = mime.startsWith('image/');
 
   const download = () => {
     if (!src) return;
@@ -83,8 +228,20 @@ export const PdfViewerModal: React.FC<{
         </button>
         <div className="min-w-0 flex-1">
           <div className="text-xs font-semibold text-ink truncate">{title}</div>
-          <div className="text-[10px] text-ink-6">Просмотр на сайте</div>
+          <div className="text-[10px] text-ink-6">
+            {isPdf && pages ? `Стр. ${page} из ${pages}` : 'Просмотр на сайте'}
+          </div>
         </div>
+        {isPdf && (
+          <button
+            type="button"
+            onClick={() => setMarksOpen((v) => !v)}
+            className="w-9 h-9 rounded-xl surface-elevated flex items-center justify-center text-ink-4 cursor-pointer"
+            aria-label="Закладки"
+          >
+            <Bookmark size={15} />
+          </button>
+        )}
         <button
           type="button"
           disabled={!src}
@@ -96,7 +253,96 @@ export const PdfViewerModal: React.FC<{
         </button>
       </div>
 
-      <div className="flex-1 min-h-0 relative bg-inset">
+      {isPdf && (
+        <div className="flex items-center gap-1.5 px-3 py-2 border-b border-ov/[0.06] shrink-0">
+          <button
+            type="button"
+            disabled={page <= 1}
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            className="h-8 w-8 rounded-lg surface-elevated flex items-center justify-center text-ink-3 disabled:opacity-30 cursor-pointer"
+            aria-label="Предыдущая страница"
+          >
+            <ChevronLeft size={16} />
+          </button>
+          <input
+            type="number"
+            min={1}
+            max={pages || 1}
+            value={page}
+            onChange={(e) => {
+              const n = Number(e.target.value);
+              if (Number.isFinite(n)) setPage(Math.min(pages || 1, Math.max(1, Math.round(n))));
+            }}
+            className="w-14 h-8 text-center text-xs rounded-lg input-calm font-mono"
+          />
+          <span className="text-[11px] text-ink-6 font-mono">/ {pages || '—'}</span>
+          <button
+            type="button"
+            disabled={!pages || page >= pages}
+            onClick={() => setPage((p) => Math.min(pages, p + 1))}
+            className="h-8 w-8 rounded-lg surface-elevated flex items-center justify-center text-ink-3 disabled:opacity-30 cursor-pointer"
+            aria-label="Следующая страница"
+          >
+            <ChevronRight size={16} />
+          </button>
+          <div className="flex-1" />
+          <button
+            type="button"
+            onClick={() => setScale((s) => Math.max(0.7, Math.round((s - 0.15) * 100) / 100))}
+            className="h-8 w-8 rounded-lg surface-elevated flex items-center justify-center text-ink-3 cursor-pointer"
+            aria-label="Уменьшить"
+          >
+            <Minus size={14} />
+          </button>
+          <button
+            type="button"
+            onClick={() => setScale((s) => Math.min(2.4, Math.round((s + 0.15) * 100) / 100))}
+            className="h-8 w-8 rounded-lg surface-elevated flex items-center justify-center text-ink-3 cursor-pointer"
+            aria-label="Увеличить"
+          >
+            <Plus size={14} />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (marked) persistMarks(bookmarks.filter((b) => b.page !== page));
+              else persistMarks([...bookmarks, { page, label: `Стр. ${page}` }].sort((a, b) => a.page - b.page));
+            }}
+            className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 cursor-pointer ${
+              marked ? 'bg-inverse text-on-inverse' : 'surface-elevated text-ink-3'
+            }`}
+          >
+            <BookmarkPlus size={13} />
+            {marked ? 'В закладках' : 'Закладка'}
+          </button>
+        </div>
+      )}
+
+      {marksOpen && isPdf && (
+        <div className="px-3 py-2 border-b border-ov/[0.06] shrink-0 max-h-32 overflow-y-auto">
+          {bookmarks.length === 0 ? (
+            <div className="text-[11px] text-ink-6">Закладок пока нет — откройте страницу и нажмите «Закладка».</div>
+          ) : (
+            <div className="flex flex-wrap gap-1.5">
+              {bookmarks.map((b) => (
+                <button
+                  key={`${b.page}-${b.label}`}
+                  type="button"
+                  onClick={() => {
+                    setPage(b.page);
+                    setMarksOpen(false);
+                  }}
+                  className="h-7 px-2.5 rounded-lg surface-elevated text-[11px] text-ink-3 cursor-pointer"
+                >
+                  {b.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="flex-1 min-h-0 relative bg-inset overflow-auto">
         {busy && (
           <div className="absolute inset-0 flex items-center justify-center text-ink-5 gap-2 text-xs">
             <Loader2 size={16} className="animate-spin" />
@@ -114,7 +360,9 @@ export const PdfViewerModal: React.FC<{
               <img src={src} alt={title} className="max-w-full h-auto rounded-lg" />
             </div>
           ) : isPdf ? (
-            <iframe title={title} src={src} className="w-full h-full border-0 bg-white" />
+            <div className="min-h-full flex justify-center p-3">
+              <canvas ref={canvasRef} className="bg-white shadow-lg max-w-full" />
+            </div>
           ) : (
             <div className="h-full flex flex-col items-center justify-center gap-3 px-6 text-center">
               <p className="text-xs text-ink-4">

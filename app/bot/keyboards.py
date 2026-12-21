@@ -157,13 +157,42 @@ def campus_menu_kb() -> InlineKeyboardMarkup:
 
 # --- Расписание -------------------------------------------------------------
 
-def sch_menu_kb(today_iso: str, tomorrow_iso: str) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
+def sch_menu_kb(today_iso: str, tomorrow_iso: str, *, teacher: bool = False) -> InlineKeyboardMarkup:
+    rows = [
         [
             InlineKeyboardButton(text="📅 Сегодня", callback_data=f"sch:d:{today_iso}"),
             InlineKeyboardButton(text="📅 Завтра", callback_data=f"sch:d:{tomorrow_iso}"),
         ],
         [InlineKeyboardButton(text="🗓 Выбрать день", callback_data="sch:cal")],
+    ]
+    if teacher:
+        rows.append([InlineKeyboardButton(text="📆 Неделя", callback_data="sch:week")])
+    rows.append([InlineKeyboardButton(text="🏠 Главное меню", callback_data="home")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def teacher_week_nav_kb(week: int) -> InlineKeyboardMarkup:
+    prev_w = max(1, week - 1)
+    next_w = week + 1
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="◀ Пред. неделя", callback_data=f"sch:w:{prev_w}"),
+            InlineKeyboardButton(text="След. неделя ▶", callback_data=f"sch:w:{next_w}"),
+        ],
+        [InlineKeyboardButton(text="◀ К расписанию", callback_data="sch")],
+        [InlineKeyboardButton(text="🏠 Главное меню", callback_data="home")],
+    ])
+
+
+def campus_teacher_week_kb(week: int) -> InlineKeyboardMarkup:
+    prev_w = max(1, week - 1)
+    next_w = week + 1
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="◀ Пред. неделя", callback_data=f"camp:tw:{prev_w}"),
+            InlineKeyboardButton(text="След. неделя ▶", callback_data=f"camp:tw:{next_w}"),
+        ],
+        [InlineKeyboardButton(text="◀ Кампус", callback_data="camp")],
         [InlineKeyboardButton(text="🏠 Главное меню", callback_data="home")],
     ])
 
@@ -273,7 +302,8 @@ def cabinet_kb(u) -> InlineKeyboardMarkup:
     att = "✋ Опрос: вкл" if getattr(u, "notify_attendance", False) else "✋ Опрос: выкл"
     q = "🌙 Тихая пара: вкл" if u.quiet_mode else "🌙 Тихая пара: выкл"
     mode_label = {"instant": "⚡ Мгновенно", "batch_3h": "📦 Сводка 3ч", "off": "🔕 Выключены"}.get(u.notification_mode, u.notification_mode)
-    return InlineKeyboardMarkup(inline_keyboard=[
+    teacher = (getattr(u, "role", None) or "").strip().lower() in ("teacher", "curator")
+    rows = [
         [
             InlineKeyboardButton(text=np, callback_data="cab:np:tgl"),
             InlineKeyboardButton(text=f"⏱ {u.notify_next_pair_min} мин", callback_data="cab:np:menu"),
@@ -282,17 +312,19 @@ def cabinet_kb(u) -> InlineKeyboardMarkup:
             InlineKeyboardButton(text=tm, callback_data="cab:tm:tgl"),
             InlineKeyboardButton(text=f"⏰ {u.notify_tomorrow_time}", callback_data="cab:tm:menu"),
         ],
-        [
+    ]
+    if not teacher:
+        rows.append([
             InlineKeyboardButton(text=hw, callback_data="cab:hw:tgl"),
             InlineKeyboardButton(text=f"⏰ {u.notify_hw_tomorrow_time}", callback_data="cab:hw:menu"),
-        ],
-        [InlineKeyboardButton(text=att, callback_data="cab:att:tgl")],
-        [
-            InlineKeyboardButton(text=q, callback_data="cab:q:tgl"),
-            InlineKeyboardButton(text=f"📨 {mode_label}", callback_data="cab:mode"),
-        ],
-        [InlineKeyboardButton(text="🏠 Главное меню", callback_data="home")],
+        ])
+        rows.append([InlineKeyboardButton(text=att, callback_data="cab:att:tgl")])
+    rows.append([
+        InlineKeyboardButton(text=q, callback_data="cab:q:tgl"),
+        InlineKeyboardButton(text=f"📨 {mode_label}", callback_data="cab:mode"),
     ])
+    rows.append([InlineKeyboardButton(text="🏠 Главное меню", callback_data="home")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def minutes_kb() -> InlineKeyboardMarkup:

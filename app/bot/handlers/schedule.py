@@ -4,12 +4,13 @@ from aiogram import Router, types, F
 from aiogram.filters import Command
 from sqlalchemy import select, or_
 
-from app.core.config import MSK
+from app.core.config import MSK, WEEKDAYS_RU
 from app.core.database import AsyncSessionLocal
 from app.core.groups import scope_names
 from app.models.models import User, DayNotice
-from app.bot.keyboards import sch_menu_kb, day_nav_kb, month_kb
+from app.bot.keyboards import sch_menu_kb, day_nav_kb, month_kb, teacher_week_nav_kb
 from app.bot.ui import show
+from app.services import campus_schedule as campus
 from app.services import schedule_utils as su
 from app.services.schedule_utils import get_day_lessons, lessons_dicts, day_view_html
 
@@ -28,6 +29,18 @@ async def send_day_view(
     user: User,
     day_iso: str,
 ):
+    d = su.parse_iso(day_iso)
+    kb = day_nav_kb(day_iso, su.iso(d - timedelta(days=1)), su.iso(d + timedelta(days=1)))
+    if campus.is_teacher_bot(user):
+        async with AsyncSessionLocal() as session:
+            week = su.study_week(datetime(d.year, d.month, d.day, 12))
+            data = await campus.teacher_week_schedule(session, user, week)
+        code = WEEKDAYS_RU[d.weekday()]
+        pairs = (data.get("days") or {}).get(code) or []
+        text = campus.teacher_day_html(user.full_name or "Преподаватель", day_iso, pairs)
+        await show(event, text, reply_markup=kb)
+        return
+
     async with AsyncSessionLocal() as session:
         lessons = lessons_dicts(await get_day_lessons(session, day_iso, user.group_name))
         notices = await day_notices(session, day_iso, user.group_name)
@@ -37,8 +50,6 @@ async def send_day_view(
     if notices:
         text = "\n".join(f"⚠️ <b>Метка дня:</b> {su.esc(t)}" for t in notices) + "\n\n" + text
 
-    d = su.parse_iso(day_iso)
-    kb = day_nav_kb(day_iso, su.iso(d - timedelta(days=1)), su.iso(d + timedelta(days=1)))
     await show(event, text, reply_markup=kb)
 
 
@@ -48,11 +59,45 @@ async def cb_sch_menu(call: types.CallbackQuery, user: User | None = None):
         await call.answer("Сначала /start", show_alert=True)
         return
     n = su.now()
+    teacher = campus.is_teacher_bot(user)
     await show(
         call,
         "📅 <b>Расписание</b>\nВыберите период:",
-        reply_markup=sch_menu_kb(su.today_iso(n), su.iso(n.date() + timedelta(days=1))),
+        reply_markup=sch_menu_kb(su.today_iso(n), su.iso(n.date() + timedelta(days=1)), teacher=teacher),
     )
+
+
+async def _send_teacher_week(event: types.Message | types.CallbackQuery, user: User, week: int):
+    async with AsyncSessionLocal() as session:
+        data = await campus.teacher_week_schedule(session, user, week)
+    text = campus.teacher_week_html(
+        user.full_name or "Преподаватель",
+        week,
+        data.get("days") or {},
+        data.get("monday") or su.iso(su.week_bounds(week)[0]),
+    )
+    await show(event, text, reply_markup=teacher_week_nav_kb(week))
+
+
+@router.callback_query(F.data == "sch:week")
+@router.callback_query(F.data.startswith("sch:w:"))
+async def cb_sch_week(call: types.CallbackQuery, user: User | None = None):
+    if user is None:
+        await call.answer("Сначала /start", show_alert=True)
+        return
+    if not campus.is_teacher_bot(user):
+        await call.answer("Неделя преподавателя недоступна", show_alert=True)
+        return
+    week = None
+    if call.data.startswith("sch:w:"):
+        try:
+            week = int(call.data.removeprefix("sch:w:"))
+        except ValueError:
+            week = None
+    if week is None:
+        async with AsyncSessionLocal() as session:
+            week = await su.get_current_academic_week(session)
+    await _send_teacher_week(call, user, max(1, week))
 
 
 @router.callback_query(F.data.startswith("sch:d:"))
@@ -95,5 +140,10 @@ async def cb_sch_calendar(call: types.CallbackQuery, user: User | None = None):
 async def cmd_schedule(message: types.Message, user: User | None = None):
     if user is None:
         await message.answer("Сначала введи /start для авторизации.")
+        return
+    if campus.is_teacher_bot(user):
+        async with AsyncSessionLocal() as session:
+            week = await su.get_current_academic_week(session)
+        await _send_teacher_week(message, user, week)
         return
     await send_day_view(message, user, su.today_iso())

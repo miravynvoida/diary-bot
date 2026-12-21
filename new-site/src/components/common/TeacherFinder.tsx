@@ -28,34 +28,45 @@ function normName(s: string): string {
   return s.trim().toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ');
 }
 
+function mergeSubjects(a: string, b: string): string {
+  const names: string[] = [];
+  for (const src of [a, b]) {
+    for (const part of (src || '').split(' / ')) {
+      const name = part.trim();
+      if (name && !names.includes(name)) names.push(name);
+    }
+  }
+  return names.join(' / ');
+}
+
 function mergeJointPairs(items: CampusPair[]): CampusPair[] {
   const out: CampusPair[] = [];
   const index = new Map<string, CampusPair>();
   for (const p of items) {
-    const key = [
-      p.date_iso || p.day,
-      p.pair_number,
-      p.subject_name,
-      p.lesson_type,
-      p.room,
-      p.teacher,
-      p.status,
-    ].join('|');
-    const hit = index.get(key);
+    const room = (p.room || '').trim().toLowerCase().replace(/ё/g, 'е');
+    const dateKey = p.date_iso || p.day;
     const group = (p.group_name || '').trim();
+    const extraGroups = p.groups?.length ? p.groups : group ? [group] : [];
+    if (!room) {
+      out.push({ ...p, groups: [...extraGroups] });
+      continue;
+    }
+    const key = [dateKey, p.start_time, p.end_time, p.pair_number, room, p.status || 'normal'].join('|');
+    const hit = index.get(key);
     if (!hit) {
-      const copy: CampusPair = { ...p, groups: p.groups?.length ? [...p.groups] : group ? [group] : [] };
+      const copy: CampusPair = { ...p, groups: [...extraGroups] };
       index.set(key, copy);
       out.push(copy);
       continue;
     }
     const groups = hit.groups || [];
-    if (group && !groups.includes(group)) {
-      groups.push(group);
-      groups.sort();
-      hit.groups = groups;
-      hit.group_name = groups.join(', ');
+    for (const g of extraGroups) {
+      if (g && !groups.includes(g)) groups.push(g);
     }
+    groups.sort();
+    hit.groups = groups;
+    hit.group_name = groups.join(', ');
+    hit.subject_name = mergeSubjects(hit.subject_name, p.subject_name);
   }
   return out;
 }
@@ -146,7 +157,7 @@ export const TeacherFinder: React.FC<{ group?: string }> = ({ group }) => {
   const [weekBusy, setWeekBusy] = useState(false);
   const [allPairs, setAllPairs] = useState<CampusPair[]>([]);
   const [selectedTeacher, setSelectedTeacher] = useState<string | null>(null);
-  const [mode, setMode] = useState<'day' | 'week'>('day');
+  const [mode, setMode] = useState<'day' | 'week'>('week');
   const [selectedDate, setSelectedDate] = useState(() => new Date());
   const [weekPairs, setWeekPairs] = useState<CampusPair[]>([]);
   const [calOpen, setCalOpen] = useState(false);
@@ -172,7 +183,7 @@ export const TeacherFinder: React.FC<{ group?: string }> = ({ group }) => {
   const weekDays = DAYS_META.map((meta, idx) => {
     const dayDate = new Date(startMon.getFullYear(), startMon.getMonth(), startMon.getDate() + idx);
     const iso = isoFromDate(dayDate);
-    const dayPairs = weekPairs.filter((p) => p.date_iso === iso);
+    const dayPairs = weekPairs.filter((p) => p.date_iso === iso || (!p.date_iso && p.day === meta.code));
     return { ...meta, date: dayDate, iso, dayNum: dayDate.getDate(), hasPairs: dayPairs.length > 0, pairs: dayPairs };
   });
   const activeDay = weekDays[dayIndex(selectedDate)] || weekDays[0];

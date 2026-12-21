@@ -84,7 +84,7 @@ export const CabinetView: React.FC<CabinetViewProps> = ({ onOpenNewsArchive }) =
     const attPct = calculateAttendancePct(subjLessons.length, absences);
     const minG = subj.minGrade || 4.0;
     const minAtt = subj.minAttendance || 50;
-    const isAutoPass = avg >= minG && attPct >= minAtt;
+    const isAutoPass = subj.automatEnabled !== false && avg >= minG && attPct >= minAtt;
     return {
       subj,
       subjLessons,
@@ -561,7 +561,9 @@ export const CabinetView: React.FC<CabinetViewProps> = ({ onOpenNewsArchive }) =
 
               const isExpanded = expandedSubjectId === subj.id;
               const isAutoPassEligible =
-                subjAvg >= (subj.minGrade || 4.0) && attendancePct >= (subj.minAttendance || 50);
+                subj.automatEnabled !== false &&
+                subjAvg >= (subj.minGrade || 4.0) &&
+                attendancePct >= (subj.minAttendance || 50);
 
               const avgColor =
                 subjAvg >= 4.5
@@ -650,9 +652,11 @@ export const CabinetView: React.FC<CabinetViewProps> = ({ onOpenNewsArchive }) =
                                 isAutoPassEligible ? 'text-emerald-300' : 'text-ink-4'
                               }`}
                             >
-                              {isAutoPassEligible
-                                ? 'Проходите на автомат'
-                                : `Нужен балл ≥ ${subj.minGrade || 4.0}`}
+                              {subj.automatEnabled === false
+                                ? 'Автомат по дисциплине отменён'
+                                : isAutoPassEligible
+                                  ? 'Проходите на автомат'
+                                  : `Нужен балл ≥ ${subj.minGrade || 4.0}`}
                             </span>
                           </div>
 

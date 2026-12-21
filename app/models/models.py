@@ -244,6 +244,23 @@ class SubjectRequirement(Base):
     min_grade: Mapped[float] = mapped_column(Float, default=4.0)
     min_attendance: Mapped[int] = mapped_column(Integer, default=50) # Мин. посещаемость 50%
     conditions_text: Mapped[str] = mapped_column(String(500), default="")
+    automat_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class SubjectGroupRequirement(Base):
+    """Критерии автомата дисциплины для конкретной группы (перекрывают общие)."""
+    __tablename__ = "subject_group_requirements"
+    __table_args__ = (
+        UniqueConstraint("subject_id", "group_name", name="uq_subject_group_requirement"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    subject_id: Mapped[int] = mapped_column(ForeignKey("subjects.id"), index=True)
+    group_name: Mapped[str] = mapped_column(String(20), index=True)
+    min_grade: Mapped[float] = mapped_column(Float, default=4.0)
+    min_attendance: Mapped[int] = mapped_column(Integer, default=50)
+    conditions_text: Mapped[str] = mapped_column(String(500), default="")
+    automat_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
 class StoredFile(Base):
@@ -328,6 +345,7 @@ class ScheduleItem(Base):
     room: Mapped[str] = mapped_column(String(30), default="")
     status: Mapped[str] = mapped_column(String(20), default="normal") # normal, canceled, replaced
     replacement_note: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    previous_room: Mapped[str | None] = mapped_column(String(30), nullable=True)  # старая аудитория, если поменялась
 
 
 class Announcement(Base):

@@ -396,6 +396,70 @@ async def set_teacher_subjects(
     return {"status": "ok", "teacher_id": teacher.id, "subject_ids": linked_ids}
 
 
+class TeacherCatalogIn(BaseModel):
+    discipline_ids: list[int] = []
+
+
+@router.get("/teachers/{teacher_id}/catalog-disciplines")
+async def get_teacher_catalog_disciplines(
+    teacher_id: int,
+    user: User = Depends(require_roles(["admin"])),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.models.models import DisciplineTeacher
+    from app.core.staff_perms import require_perm
+    await require_perm(db, user, "teachers")
+    ids = (await db.execute(
+        select(DisciplineTeacher.discipline_id).where(DisciplineTeacher.teacher_user_id == teacher_id)
+    )).scalars().all()
+    return {"teacher_id": teacher_id, "discipline_ids": list(ids)}
+
+
+@router.put("/teachers/{teacher_id}/catalog-disciplines")
+async def set_teacher_catalog_disciplines(
+    teacher_id: int,
+    payload: TeacherCatalogIn,
+    user: User = Depends(require_roles(["admin"])),
+    db: AsyncSession = Depends(get_db),
+):
+    """Какие дисциплины преподаватель может вести. Группы назначаются в «Потоки и группы»."""
+    from app.core.staff_perms import require_perm
+    from app.models.models import DisciplineCatalog, DisciplineTeacher
+    await require_perm(db, user, "teachers")
+    if not (is_global_admin(user) or is_owner(user)):
+        raise HTTPException(status_code=403, detail="Назначать дисциплины может только уч. отдел или создатель")
+    teacher = (await db.execute(select(User).where(User.id == teacher_id))).scalar_one_or_none()
+    if not teacher:
+        raise HTTPException(status_code=404, detail="Преподаватель не найден")
+    staff_ok = await has_any_role(db, teacher, ["teacher", "curator", "uch_otdel", "director", "admin"])
+    if not staff_ok:
+        raise HTTPException(status_code=404, detail="Преподаватель не найден")
+    if not await has_any_role(db, teacher, ["teacher", "curator"]):
+        roles = await fetch_roles(db, teacher)
+        if teacher.role:
+            roles.add(normalize_role(teacher.role))
+        roles.add("teacher")
+        await set_roles(db, teacher, roles)
+
+    wanted = {int(x) for x in payload.discipline_ids if x}
+    if wanted:
+        known = set((await db.execute(
+            select(DisciplineCatalog.id).where(DisciplineCatalog.id.in_(wanted))
+        )).scalars().all())
+        wanted &= known
+    old = (await db.execute(
+        select(DisciplineTeacher).where(DisciplineTeacher.teacher_user_id == teacher.id)
+    )).scalars().all()
+    have = {row.discipline_id for row in old}
+    for row in old:
+        if row.discipline_id not in wanted:
+            await db.delete(row)
+    for did in wanted - have:
+        db.add(DisciplineTeacher(discipline_id=did, teacher_user_id=teacher.id))
+    await db.commit()
+    return {"status": "ok", "teacher_id": teacher.id, "discipline_ids": sorted(wanted)}
+
+
 class SubjectsTeacherIn(BaseModel):
     """Точечное назначение/снятие преподавателя у набора дисциплин (не трогает остальные его предметы)."""
     subject_ids: list[int] = []
@@ -1154,6 +1218,8 @@ class RequirementIn(BaseModel):
     min_grade: float = 4.0
     min_attendance: int = 50
     conditions_text: str = ""
+    automat_enabled: bool = True
+    group: str | None = None
 
 
 @router.get("/subject/requirements")
@@ -1171,19 +1237,22 @@ async def get_requirements(
     ) and not is_global_admin(user):
         stmt = stmt.where(Subject.teacher_user_id == user.id)
     rows = (await db.execute(stmt)).all()
-    return {
-        "requirements": [
-            {
-                "id": r.id,
-                "subject_id": r.subject_id,
-                "subject_name": s.name,
-                "min_grade": r.min_grade,
-                "min_attendance": r.min_attendance,
-                "conditions_text": r.conditions_text,
-            }
-            for r, s in rows
-        ]
-    }
+    from app.services.requirements import resolve_requirement
+    view_group = resolve_scope(user, group) if group or not is_global_admin(user) else None
+    packed = []
+    for r, s in rows:
+        resolved = await resolve_requirement(db, s.id, view_group or s.group_name)
+        packed.append({
+            "id": r.id,
+            "subject_id": r.subject_id,
+            "subject_name": s.name,
+            "group_name": s.group_name,
+            "min_grade": resolved["min_grade"],
+            "min_attendance": resolved["min_attendance"],
+            "conditions_text": resolved["conditions_text"],
+            "automat_enabled": resolved["automat_enabled"],
+        })
+    return {"requirements": packed}
 
 
 @router.post("/subject/requirements")
@@ -1206,19 +1275,24 @@ async def upsert_requirement(
         if subject.teacher_user_id != user.id:
             raise HTTPException(status_code=403, detail="Можно задавать критерии только по своим дисциплинам")
 
-    req = (await db.execute(
-        select(SubjectRequirement).where(SubjectRequirement.subject_id == payload.subject_id)
-    )).scalar_one_or_none()
-    if req:
-        req.min_grade = payload.min_grade
-        req.min_attendance = payload.min_attendance
-        req.conditions_text = payload.conditions_text
-    else:
-        db.add(SubjectRequirement(
-            subject_id=payload.subject_id,
-            min_grade=payload.min_grade,
-            min_attendance=payload.min_attendance,
-            conditions_text=payload.conditions_text,
-        ))
+    from app.services.requirements import save_requirement as persist_requirement
+
+    target_group = None
+    if payload.group:
+        target_group = resolve_scope(user, payload.group, write=True)
+        if not group_exists(target_group):
+            raise HTTPException(status_code=400, detail="Выберите конкретную группу")
+    elif subject.group_name and group_exists(subject.group_name):
+        target_group = subject.group_name
+
+    await persist_requirement(
+        db,
+        subject_id=payload.subject_id,
+        group_name=target_group,
+        min_grade=payload.min_grade,
+        min_attendance=payload.min_attendance,
+        conditions_text=payload.conditions_text,
+        automat_enabled=payload.automat_enabled,
+    )
     await db.commit()
     return {"status": "ok"}

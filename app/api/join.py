@@ -10,7 +10,7 @@ from app.core import identity
 from app.core.config import BOT_TOKEN_VALID, WEB_LOGIN_ENABLED
 from app.core.database import get_db
 from app.core.groups import group_exists
-from app.core.security import require_roles, resolve_scope
+from app.core.security import get_current_user, resolve_scope
 from app.models.models import JoinRequest, User
 from app.services import join as joinsvc
 
@@ -23,6 +23,11 @@ def _group(user: User, requested: str | None) -> str:
     if not group_exists(target):
         raise HTTPException(status_code=400, detail="Выберите конкретную группу")
     return target
+
+
+async def _require_join_staff(db: AsyncSession, user: User, group_name: str) -> None:
+    if not await joinsvc.can_decide_join(db, user, group_name):
+        raise HTTPException(status_code=403, detail="Недостаточно прав, чтобы решать заявки этой группы")
 
 
 async def _invite_bundle(token: str | None) -> dict:
@@ -77,10 +82,11 @@ async def public_invite(token: str, request: Request, db: AsyncSession = Depends
 @router.get("/overview")
 async def overview(
     group: str | None = None,
-    user: User = Depends(require_roles(["admin", "starosta"])),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     target = _group(user, group)
+    await _require_join_staff(db, user, target)
     g = await joinsvc.ensure_invite(db, target)
     pending = (await db.execute(select(JoinRequest).where(
         JoinRequest.group_name == target, JoinRequest.status == "pending",
@@ -100,10 +106,11 @@ async def overview(
 @router.post("/settings")
 async def update_settings(
     payload: SettingsIn,
-    user: User = Depends(require_roles(["admin", "starosta"])),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     target = _group(user, payload.group)
+    await _require_join_staff(db, user, target)
     if payload.mode is not None and payload.mode not in joinsvc.JOIN_MODES:
         raise HTTPException(status_code=400, detail="Режим: off, approve или auto")
     g = await joinsvc.ensure_invite(db, target, rotate=payload.rotate)
@@ -132,10 +139,10 @@ async def _decide(db: AsyncSession, user: User, req_id: int, approve: bool) -> d
 
 
 @router.post("/requests/{req_id}/approve")
-async def approve(req_id: int, user: User = Depends(require_roles(["admin", "starosta"])), db: AsyncSession = Depends(get_db)):
+async def approve(req_id: int, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     return await _decide(db, user, req_id, True)
 
 
 @router.post("/requests/{req_id}/reject")
-async def reject(req_id: int, user: User = Depends(require_roles(["admin", "starosta"])), db: AsyncSession = Depends(get_db)):
+async def reject(req_id: int, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     return await _decide(db, user, req_id, False)

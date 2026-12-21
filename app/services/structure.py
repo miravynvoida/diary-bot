@@ -113,6 +113,7 @@ async def _copy_requirement(db: AsyncSession, src_id: int, dst_id: int) -> None:
         min_grade=req.min_grade,
         min_attendance=req.min_attendance,
         conditions_text=req.conditions_text,
+        automat_enabled=getattr(req, "automat_enabled", True),
     ))
 
 

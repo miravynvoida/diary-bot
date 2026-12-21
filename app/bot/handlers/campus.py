@@ -6,7 +6,7 @@ from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from app.bot.keyboards import campus_menu_kb
+from app.bot.keyboards import campus_menu_kb, campus_teacher_week_kb
 from app.bot.states import CampusSearchSG, FreeRoomSG
 from app.bot.ui import show
 from app.core.config import PAIR_SLOTS
@@ -246,17 +246,51 @@ async def camp_teacher_query(message: types.Message, state: FSMContext, user: Us
         await state.clear()
         return
     q = (message.text or "").strip()
-    await state.clear()
     if len(q) < 2:
         await message.answer("Нужно минимум 2 символа.")
         return
+    await state.update_data(camp_teacher_q=q)
+    await state.set_state(None)
+    async with AsyncSessionLocal() as db:
+        try:
+            week = await su.get_current_academic_week(db)
+        except Exception:
+            week = 1
+    await _show_teacher_week(message, user, q, week, state)
+
+
+async def _show_teacher_week(event, user: User, query: str, week: int, state: FSMContext):
     async with AsyncSessionLocal() as db:
         try:
             sid = campus.resolve_user_stream_id(user)
-            items = await campus.find_by_teacher(db, q, sid, days_ahead=21)
-            text = f"👩‍🏫 «{su.esc(q)}» — найдено {len(items)} пар (21 день):\n\n" + _pairs_text(
-                items, empty="Пар не найдено."
-            )
+            items = await campus.find_by_teacher(db, query, sid, week=week)
+            monday, _ = su.week_bounds(week)
+            title = query
+            teachers = sorted({(p.get("teacher") or "").strip() for p in items if (p.get("teacher") or "").strip()})
+            if len(teachers) == 1:
+                title = teachers[0]
+            text = campus.teacher_week_html(title, week, campus.days_map_from_items(items), su.iso(monday))
+            if not items:
+                text = f"👩‍🏫 «{su.esc(query)}»\nНа этой неделе пар не найдено."
         except Exception as e:
             text = f"Ошибка поиска: {e}"
-    await show(message, text, reply_markup=campus_menu_kb())
+    await state.update_data(camp_teacher_q=query)
+    await show(event, text, reply_markup=campus_teacher_week_kb(week))
+
+
+@router.callback_query(F.data.startswith("camp:tw:"))
+async def camp_teacher_week(call: types.CallbackQuery, state: FSMContext, user: User | None = None):
+    if not _can_campus(user):
+        await call.answer("Нет доступа", show_alert=True)
+        return
+    data = await state.get_data()
+    query = (data.get("camp_teacher_q") or "").strip()
+    if len(query) < 2:
+        await call.answer("Сначала найдите преподавателя", show_alert=True)
+        return
+    try:
+        week = int(call.data.removeprefix("camp:tw:"))
+    except ValueError:
+        await call.answer("Некорректная неделя", show_alert=True)
+        return
+    await _show_teacher_week(call, user, query, max(1, week), state)

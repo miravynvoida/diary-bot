@@ -13,7 +13,11 @@ from app.core.config import ADMIN_IDS
 from app.core.seed_data import normalize_fio
 from app.models.models import User, Lesson, Grade, GradeAuditLog, Subject
 from app.services.schedule_utils import now as su_now
-from app.services.lesson_types import find_journal_lesson, normalize_journal_lesson_type
+from app.services.lesson_types import (
+    canonicalize_journal_date,
+    find_journal_lesson,
+    normalize_journal_lesson_type,
+)
 router = APIRouter(prefix="/api", tags=["Journal"])
 
 _MAX_JSON_GRADES = 3000
@@ -247,6 +251,98 @@ async def delete_lesson(
     await db.commit()
     return {"status": "deleted", "id": lesson_id}
 
+
+@router.post("/lessons/{lesson_id}/clear-grades")
+async def clear_lesson_grades(
+    lesson_id: int,
+    user: User = Depends(require_roles(["admin", "starosta", "teacher"])),
+    db: AsyncSession = Depends(get_db),
+):
+    """Снять все оценки колонки, саму пару в журнале оставить."""
+    _deny_starosta_journal_write(user)
+    lesson = (await db.execute(select(Lesson).where(Lesson.id == lesson_id))).scalar_one_or_none()
+    if not lesson:
+        raise HTTPException(status_code=404, detail="Урок не найден")
+    if not verify_group_access(user, lesson.group_name):
+        raise HTTPException(status_code=403, detail="Нет прав")
+    if not await _teacher_owns_subject(db, user, lesson.subject_id):
+        raise HTTPException(status_code=403, detail="Не ваш предмет")
+
+    grades = (await db.execute(select(Grade).where(Grade.lesson_id == lesson_id))).scalars().all()
+    subject = (await db.execute(select(Subject).where(Subject.id == lesson.subject_id))).scalar_one_or_none()
+    subj_name = subject.name if subject else "Предмет"
+    now_msk = su_now().strftime("%d.%m.%Y %H:%M")
+    cleared = 0
+    student_ids = [g.student_id for g in grades]
+    students = {}
+    if student_ids:
+        for s in (await db.execute(select(User).where(User.id.in_(student_ids)))).scalars().all():
+            students[s.id] = s
+    for grade in grades:
+        student = students.get(grade.student_id)
+        db.add(GradeAuditLog(
+            group_name=lesson.group_name,
+            student_name=student.full_name if student else str(grade.student_id),
+            subject_name=subj_name,
+            lesson_date=lesson.date_str,
+            old_value=grade.value,
+            new_value="Удалено",
+            changed_by_name=user.full_name,
+            comment="Очищен столбик оценок",
+            created_at_msk=now_msk,
+        ))
+        await db.delete(grade)
+        cleared += 1
+    await db.commit()
+    return {"status": "ok", "id": lesson_id, "cleared": cleared}
+
+
+async def _ensure_journal_columns(db: AsyncSession, subject: Subject, target_group: str) -> int:
+    """Создать недостающие колонки журнала по расписанию группы."""
+    from app.services.schedule_utils import journal_subject_dates
+
+    dates = await journal_subject_dates(db, target_group, subject.name)
+    scope = scope_names(target_group)
+    created = 0
+    dirty = False
+    existing = (await db.execute(
+        select(Lesson).where(
+            Lesson.subject_id == subject.id,
+            Lesson.group_name.in_(scope),
+        )
+    )).scalars().all()
+    for lesson in existing:
+        canon = canonicalize_journal_date(lesson.date_str)
+        if canon and canon != lesson.date_str:
+            clash = await find_journal_lesson(
+                db, subject_id=subject.id, date_str=canon,
+                lesson_type=lesson.lesson_type, group_names=scope,
+            )
+            if clash is None or clash.id == lesson.id:
+                lesson.date_str = canon
+                dirty = True
+    for item in dates:
+        date_str = item["date_str"]
+        lt = normalize_journal_lesson_type(item.get("lesson_type"))
+        exists = await find_journal_lesson(
+            db, subject_id=subject.id, date_str=date_str, lesson_type=lt, group_names=scope,
+        )
+        if exists:
+            continue
+        db.add(Lesson(
+            subject_id=subject.id,
+            group_name=target_group,
+            date_str=date_str,
+            lesson_type=lt,
+            topic=f"{lt} {date_str}",
+        ))
+        created += 1
+        dirty = True
+    if dirty:
+        await db.commit()
+    return created
+
+
 @router.get("/journal/{subject_id}")
 async def get_journal(
     subject_id: int,
@@ -261,6 +357,10 @@ async def get_journal(
             status_code=403,
             detail="В этой группе доступен только журнал по вашим дисциплинам",
         )
+
+    subject = await require_subject_in_scope(db, subject_id, target_group)
+    if group_exists(target_group):
+        await _ensure_journal_columns(db, subject, target_group)
 
     # Уроки выбранной группы (или общие для её потока)
     lessons = (await db.execute(
@@ -305,7 +405,7 @@ async def get_journal(
 
     return {
         "group_name": target_group,
-        "lessons": [{"id": l.id, "date": l.date_str, "type": normalize_journal_lesson_type(l.lesson_type), "topic": l.topic} for l in lessons],
+        "lessons": [{"id": l.id, "date": canonicalize_journal_date(l.date_str) or l.date_str, "type": normalize_journal_lesson_type(l.lesson_type), "topic": l.topic} for l in lessons],
         "students": [{"id": s.id, "name": s.full_name, "is_vip": s.is_vip} for s in students],
         "matrix": matrix,
         "grades_hidden": hide_grades,
@@ -907,8 +1007,8 @@ async def sync_journal_columns_from_schedule(
     user: User = Depends(require_roles(["admin", "starosta", "teacher"])),
     db: AsyncSession = Depends(get_db),
 ):
-    """Создать колонки журнала (Lesson) по прошедшим парам из расписания. Существующие не трогает."""
-    from app.services.schedule_utils import past_subject_dates
+    """Создать колонки журнала (Lesson) по парам из расписания. Существующие не трогает."""
+    from app.services.schedule_utils import journal_subject_dates
 
     target_group = resolve_scope(user, payload.group, write=True)
     if not group_exists(target_group):
@@ -916,39 +1016,14 @@ async def sync_journal_columns_from_schedule(
     subject = await require_subject_in_scope(db, subject_id, target_group)
     if not await _teacher_owns_subject(db, user, subject_id):
         raise HTTPException(status_code=403, detail="Не ваш предмет")
-    days_back = max(1, min(int(payload.days_back or 180), 400))
 
-    past = await past_subject_dates(db, target_group, subject.name, days_back=days_back)
-    scope = scope_names(target_group)
-    created = 0
-    skipped = 0
-    for item in past:
-        date_str = item["date_str"]
-        lt = normalize_journal_lesson_type(item.get("lesson_type"))
-        exists = await find_journal_lesson(
-            db,
-            subject_id=subject.id,
-            date_str=date_str,
-            lesson_type=lt,
-            group_names=scope,
-        )
-        if exists:
-            skipped += 1
-            continue
-        db.add(Lesson(
-            subject_id=subject.id,
-            group_name=target_group,
-            date_str=date_str,
-            lesson_type=lt,
-            topic=f"{lt} {date_str}",
-        ))
-        created += 1
-    await db.commit()
+    scanned = await journal_subject_dates(db, target_group, subject.name)
+    created = await _ensure_journal_columns(db, subject, target_group)
     return {
         "status": "ok",
         "created": created,
-        "skipped": skipped,
-        "scanned": len(past),
+        "skipped": max(0, len(scanned) - created),
+        "scanned": len(scanned),
         "group_name": target_group,
         "subject_id": subject.id,
     }

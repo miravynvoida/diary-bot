@@ -71,6 +71,7 @@ export interface Subject {
   minGrade?: number;
   minAttendance?: number;
   conditionsText?: string;
+  automatEnabled?: boolean;
 }
 
 export type LessonType = 'Лекция' | 'Практика' | 'Лабораторная' | 'Контрольная' | 'Тетрадь';
@@ -108,6 +109,8 @@ export interface SchedulePair {
   teacher: string;
   status: PairStatus;
   replacementNote?: string;
+  previousRoom?: string;
+  roomChanged?: boolean;
   groupName?: GroupName | 'all';
 }
 

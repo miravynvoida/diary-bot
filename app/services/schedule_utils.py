@@ -58,8 +58,9 @@ def fmt_dmy(day_iso: str) -> str:
 
 
 def fmt_dm(day_iso: str) -> str:
-    """Показ даты: ДД.ММ.ГГ (год двумя цифрами)."""
-    return fmt_dmy(day_iso)
+    """Канон даты журнала: ДД.ММ. На экране — fmt_dmy (ДД.ММ.ГГ)."""
+    _y, m, d = day_iso.split("-")
+    return f"{d}.{m}"
 
 
 def hm_ru(minutes: int) -> str:
@@ -278,6 +279,25 @@ async def past_subject_dates(
     return out
 
 
+async def journal_subject_dates(
+    session: AsyncSession, group_name: str, subject_name: str,
+) -> list[dict]:
+    """Все даты пар дисциплины из расписания (прошлые и будущие) — колонки журнала."""
+    from app.services.schedule_notices import is_holiday_day
+
+    out: list[dict] = []
+    for d, lesson_type in await _schedule_dates_for_subject(session, group_name, subject_name):
+        day_iso = iso(d)
+        if await is_holiday_day(session, group_name, day_iso):
+            continue
+        out.append({
+            "date_iso": day_iso,
+            "date_str": fmt_dm(day_iso),
+            "lesson_type": lesson_type,
+        })
+    return out
+
+
 async def upcoming_lessons(
     session: AsyncSession, group_name: str, subject_name: str, *, limit: int = 12, horizon_days: int = 150,
     n: datetime | None = None,
@@ -308,7 +328,7 @@ async def upcoming_lessons(
                 "pair_number": lesson.pair_number, "start_time": st, "end_time": en,
                 "subject_name": lesson.subject_name, "lesson_type": lesson.lesson_type,
                 "room": lesson.room, "teacher": lesson.teacher, "is_today": d == today,
-                "label": f"{fmt_dm(iso(d))} {WEEKDAYS_RU[d.weekday()]} · {lesson.pair_number} пара · {st}",
+                "label": f"{fmt_dmy(iso(d))} {WEEKDAYS_RU[d.weekday()]} · {lesson.pair_number} пара · {st}",
             })
         if len(out) >= limit:
             break

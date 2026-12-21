@@ -208,9 +208,23 @@ class MaxService:
         from app.services import schedule_utils as su
 
         try:
+            from app.services.campus_schedule import is_teacher_bot, teacher_week_schedule
+            from app.core.config import WEEKDAYS_RU
+
             async with AsyncSessionLocal() as session:
-                lessons = lessons_dicts(await get_day_lessons(session, su.today_iso(), user.group_name))
-                status = main_status_html(lessons)
+                if is_teacher_bot(user):
+                    week = await su.get_current_academic_week(session)
+                    data = await teacher_week_schedule(session, user, week)
+                    today_code = WEEKDAYS_RU[su.now().weekday()]
+                    pairs = (data.get("days") or {}).get(today_code) or []
+                    status = (
+                        f"Сегодня пар: <b>{len(pairs)}</b>"
+                        if pairs
+                        else "Сегодня пар нет"
+                    )
+                else:
+                    lessons = lessons_dicts(await get_day_lessons(session, su.today_iso(), user.group_name))
+                    status = main_status_html(lessons)
             place = esc(user.group_name or "—")
             header = (
                 f"👋 Привет, <b>{esc(user.full_name)}</b>!\n"
@@ -258,7 +272,7 @@ class MaxService:
         text = await self.linked_welcome_text(user)
         await self.show(
             max_id, text,
-            attachments=menu_keyboard(),
+            attachments=menu_keyboard(user),
             message_id=message_id,
             callback_id=callback_id,
         )
@@ -325,6 +339,7 @@ class MaxService:
         from app.services.max_svc import attendance as att
         from app.services.max_svc import join_flow
         from app.services.max_svc import menu as menu_mod
+        from app.services.campus_schedule import is_teacher_bot
         from app.services.max_svc.buttons import back_home_keyboard, menu_keyboard as main_kb
 
         p = (payload or "").strip()
@@ -379,12 +394,32 @@ class MaxService:
             return
 
         if p in ("max:diary",):
-            await _show("Откройте дневник кнопкой ниже.", main_kb(), open_app=True)
+            await _show("Откройте дневник кнопкой ниже.", main_kb(user), open_app=True)
+            return
+
+        if is_teacher_bot(user) and (
+            p in ("max:hw", "max:grades", "max:att")
+            or p.startswith(("max:hw", "max:att", "att:"))
+        ):
+            await _show("Этот раздел доступен студентам. Откройте кабинет преподавателя.", main_kb(user), open_app=True)
             return
 
         # ——— Расписание ———
         if p in ("max:sch",):
             text, board = await menu_mod.screen_sch_menu(user)
+            await _show(text, board)
+            return
+        if p in ("max:sch:week",) or p.startswith("max:sch:w:"):
+            if not is_teacher_bot(user):
+                await _show("Неделя преподавателя недоступна.", main_kb(user))
+                return
+            week = None
+            if p.startswith("max:sch:w:"):
+                try:
+                    week = int(p.removeprefix("max:sch:w:"))
+                except ValueError:
+                    week = None
+            text, board = await menu_mod.screen_teacher_week(user, week)
             await _show(text, board)
             return
         if p.startswith("max:sch:d:"):
@@ -486,6 +521,52 @@ class MaxService:
             await _show(pack[0], pack[1])
             return
 
+        # ——— Кампус преподавателя ———
+        if p in ("max:camp",) or p.startswith("max:camp:"):
+            if not is_teacher_bot(user) and (user.role or "") not in (
+                "admin", "uch_otdel", "director", "founder", "starosta", "zam_starosta",
+            ):
+                await _show("Кампус доступен преподавателям и сотрудникам.", main_kb(user))
+                return
+            if p == "max:camp":
+                from app.services.max_svc.buttons import campus_menu_keyboard
+                await _show("🚪 Кампус\nПоиск пар преподавателя по фамилии.", campus_menu_keyboard())
+                return
+            if p == "max:camp:teacher":
+                async with AsyncSessionLocal() as db:
+                    from app.models.models import User as UserModel
+                    row = await db.get(UserModel, user.id)
+                    if row:
+                        from datetime import timedelta
+                        from app.services import schedule_utils as su
+                        expires = (su.now() + timedelta(minutes=15)).isoformat()
+                        row.pending_action = '{"kind":"camp_teacher","expires":"%s"}' % expires
+                        await db.commit()
+                await _show("👩‍🏫 Введите фамилию или ФИО преподавателя:", back_home_keyboard(back_callback="max:camp", back_text="◀ Кампус"))
+                return
+            if p.startswith("max:camp:tw:"):
+                try:
+                    week = int(p.removeprefix("max:camp:tw:"))
+                except ValueError:
+                    week = 1
+                query = ""
+                async with AsyncSessionLocal() as db:
+                    from app.models.models import User as UserModel
+                    row = await db.get(UserModel, user.id)
+                    raw = (row.pending_action if row else None) or ""
+                    try:
+                        import json
+                        data = json.loads(raw) if raw else {}
+                    except Exception:
+                        data = {}
+                    query = str(data.get("q") or "").strip()
+                if len(query) < 2:
+                    await _show("Сначала найдите преподавателя.", back_home_keyboard(back_callback="max:camp", back_text="◀ Кампус"))
+                    return
+                text, board = await menu_mod.screen_search_teacher_week(user, query, max(1, week))
+                await _show(text, board)
+                return
+
         # ——— Почта ———
         if p in ("max:mail",) or p.startswith("max:mail:"):
             from app.services.max_svc import mail_flow
@@ -506,7 +587,7 @@ class MaxService:
                     await _show(text, board)
                     return
 
-        await _show("Откройте дневник кнопкой ниже.", main_kb(), open_app=True)
+        await _show("Откройте дневник кнопкой ниже.", main_kb(user), open_app=True)
 
     async def handle_text(self, max_id: int, text: str) -> bool:
         """Обработка текста для уже привязанного пользователя. True — ответили."""
@@ -515,6 +596,7 @@ class MaxService:
         from app.api.auth import _is_blocked
         from app.services.max_svc import attendance as att
         from app.services.max_svc import menu as menu_mod
+        from app.services.campus_schedule import is_teacher_bot
         from app.services.max_svc.buttons import back_home_keyboard, menu_keyboard as main_kb
         from app.services.max_svc.commands import (
             clean_text,
@@ -539,18 +621,30 @@ class MaxService:
             await self.send_tg_link_code(max_id, user)
             return True
         if tok in ("/schedule",) or low in ("расписание", "пары"):
-            t, board = await menu_mod.screen_sch_menu(user)
+            if is_teacher_bot(user):
+                t, board = await menu_mod.screen_teacher_week(user)
+            else:
+                t, board = await menu_mod.screen_sch_menu(user)
             await self.show(max_id, t, attachments=board)
             return True
         if tok in ("/hw", "/homework") or low in ("дз", "домашка"):
+            if is_teacher_bot(user):
+                await self.show(max_id, "Домашние задания доступны студентам.", attachments=main_kb(user))
+                return True
             t, board = await menu_mod.screen_hw_menu(user)
             await self.show(max_id, t, attachments=board)
             return True
         if tok in ("/grades",) or low in ("оценки",):
+            if is_teacher_bot(user):
+                await self.show(max_id, "Оценки доступны студентам.", attachments=main_kb(user))
+                return True
             t, board = await menu_mod.screen_grades(user)
             await self.show(max_id, t, attachments=board)
             return True
         if tok in ("/attendance",) or low in ("опрос", "посещаемость"):
+            if is_teacher_bot(user):
+                await self.show(max_id, "Опрос посещаемости доступен студентам.", attachments=main_kb(user))
+                return True
             pack = await att.ask_text_and_keyboard(user)
             if pack:
                 await self.show(max_id, pack[0], attachments=pack[1])
@@ -566,13 +660,46 @@ class MaxService:
         from app.services.max_svc import mail_flow
         mail_reply = await mail_flow.consume_pending_text(user, text)
         if mail_reply is not None:
-            await self.show(max_id, mail_reply, attachments=main_kb())
+            await self.show(max_id, mail_reply, attachments=main_kb(user))
             return True
 
         pending_reply = await att.consume_pending_text(user, text)
         if pending_reply is not None:
-            await self.show(max_id, pending_reply, attachments=main_kb())
+            await self.show(max_id, pending_reply, attachments=main_kb(user))
             return True
+
+        # Поиск преподавателя в кампусе
+        async with AsyncSessionLocal() as db:
+            from app.models.models import User as UserModel
+            row = await db.get(UserModel, user.id)
+            raw = (row.pending_action if row else None) or ""
+        if raw:
+            try:
+                import json
+                data = json.loads(raw)
+            except Exception:
+                data = {}
+            if data.get("kind") == "camp_teacher":
+                q = (text or "").strip()
+                if len(q) < 2:
+                    await self.show(max_id, "Нужно минимум 2 символа.", attachments=main_kb(user))
+                    return True
+                async with AsyncSessionLocal() as db:
+                    from app.models.models import User as UserModel
+                    row = await db.get(UserModel, user.id)
+                    if row:
+                        from datetime import timedelta
+                        from app.services import schedule_utils as su
+                        expires = (su.now() + timedelta(minutes=15)).isoformat()
+                        row.pending_action = json.dumps(
+                            {"kind": "camp_teacher", "q": q, "expires": expires},
+                            ensure_ascii=False,
+                        )[:500]
+                        await db.commit()
+                    week = await su.get_current_academic_week(db)
+                t, board = await menu_mod.screen_search_teacher_week(user, q, week)
+                await self.show(max_id, t, attachments=board)
+                return True
 
         if is_start_command(text):
             await self.send_linked_welcome(max_id, user)

@@ -1,6 +1,8 @@
 """Единые типы занятий журнала: «пр.» из расписания и «Практика» вручную — одно и то же."""
 from __future__ import annotations
 
+import re
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -48,6 +50,34 @@ def same_journal_lesson_type(a: str | None, b: str | None) -> bool:
     return normalize_journal_lesson_type(a) == normalize_journal_lesson_type(b)
 
 
+def canonicalize_journal_date(date_str: str | None) -> str:
+    """ДД.ММ из «15.09», «15.09.26» или ISO. Иначе исходная строка."""
+    s = (date_str or "").strip()
+    m = re.fullmatch(r"(\d{1,2})\.(\d{1,2})(?:\.(\d{2,4}))?", s)
+    if m:
+        return f"{int(m.group(1)):02d}.{int(m.group(2)):02d}"
+    m = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", s)
+    if m:
+        return f"{m.group(3)}.{m.group(2)}"
+    return s
+
+
+def journal_date_variants(date_str: str | None) -> list[str]:
+    raw = (date_str or "").strip()
+    canon = canonicalize_journal_date(raw)
+    out = [raw] if raw else []
+    if canon and canon not in out:
+        out.append(canon)
+    m = re.fullmatch(r"(\d{2})\.(\d{2})", canon)
+    if m:
+        # колонки, созданные после ошибочного показа ДД.ММ.ГГ
+        for yy in range(24, 36):
+            v = f"{canon}.{yy:02d}"
+            if v not in out:
+                out.append(v)
+    return out or [raw]
+
+
 async def find_journal_lesson(
     db: AsyncSession,
     *,
@@ -59,9 +89,10 @@ async def find_journal_lesson(
 ) -> Lesson | None:
     """Найти колонку журнала с учётом синонимов типа («пр.» == «Практика»)."""
     want = normalize_journal_lesson_type(lesson_type)
+    dates = journal_date_variants(date_str)
     stmt = select(Lesson).where(
         Lesson.subject_id == subject_id,
-        Lesson.date_str == date_str,
+        Lesson.date_str.in_(dates),
         Lesson.group_name.in_(list(group_names)),
     )
     if pair_no is not None:

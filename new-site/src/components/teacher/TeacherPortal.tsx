@@ -519,7 +519,14 @@ export const TeacherPortal: React.FC = () => {
                                       <span>{note || 'Замена'}</span>
                                     </div>
                                   )}
-                                  {status !== 'replaced' && note && (
+                                  {(note || '').toUpperCase().includes('ИТО') && (
+                                    <div className="mt-1">
+                                      <span className="px-1.5 py-0.5 rounded-md bg-amber-500/20 text-amber-200 text-[10px] font-bold tracking-wide">
+                                        ИТО
+                                      </span>
+                                    </div>
+                                  )}
+                                  {status !== 'replaced' && note && !(note || '').toUpperCase().includes('ИТО') && (
                                     <div className="mt-1 text-[11px] text-warn">{note}</div>
                                   )}
                                 </div>

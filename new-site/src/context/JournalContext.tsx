@@ -160,6 +160,8 @@ interface JournalContextType {
   lessons: Lesson[];
   grades: GradeItem[];
   schedulePairs: SchedulePair[];
+  scheduleDayNotices: Record<string, string>;
+  scheduleHolidayDays: string[];
   scheduleMeta: ScheduleMeta;
   scheduleWeek: number;
   loadScheduleWeek: (week: number) => Promise<void>;
@@ -207,6 +209,7 @@ interface JournalContextType {
   addLesson: (lesson: Omit<Lesson, 'id'>) => Promise<number | null>;
   updateLesson: (id: number, patch: Partial<Lesson>) => Promise<boolean>;
   deleteLesson: (id: number) => Promise<boolean>;
+  clearLessonGrades: (id: number) => Promise<boolean>;
 
   createStudent: (
     name: string,
@@ -254,7 +257,14 @@ interface JournalContextType {
   deleteTicket: (ticketId: number) => Promise<boolean>;
   purgeTickets: (confirm: string) => Promise<number>;
 
-  saveRequirement: (subjectId: number, minGrade: number, minAttendance: number, conditionsText: string) => Promise<boolean>;
+  saveRequirement: (
+    subjectId: number,
+    minGrade: number,
+    minAttendance: number,
+    conditionsText: string,
+    automatEnabled?: boolean,
+    group?: string,
+  ) => Promise<boolean>;
   refreshStudents: () => Promise<void>;
 
   bsodActive: boolean;
@@ -356,6 +366,8 @@ export const JournalProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [grades, setGrades] = useState<GradeItem[]>([]);
   const [schedulePairs, setSchedulePairs] = useState<SchedulePair[]>([]);
+  const [scheduleDayNotices, setScheduleDayNotices] = useState<Record<string, string>>({});
+  const [scheduleHolidayDays, setScheduleHolidayDays] = useState<string[]>([]);
   const [scheduleMeta, setScheduleMeta] = useState<ScheduleMeta>(DEFAULT_SCHEDULE_META);
   const [scheduleWeek, setScheduleWeek] = useState<number>(1);
   const [homeworks, setHomeworks] = useState<HomeworkItem[]>([]);
@@ -560,6 +572,8 @@ export const JournalProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (announcementsR.status === 'fulfilled') setAnnouncements(announcementsR.value);
     if (scheduleR.status === 'fulfilled') {
       setSchedulePairs(scheduleR.value.pairs);
+      setScheduleDayNotices(scheduleR.value.dayNotices || {});
+      setScheduleHolidayDays(scheduleR.value.holidayDays || []);
       if (scheduleR.value.currentWeek) {
         setScheduleWeek(scheduleR.value.currentWeek);
         const week = scheduleR.value.currentWeek;
@@ -804,6 +818,8 @@ export const JournalProvider: React.FC<{ children: React.ReactNode }> = ({ child
       try {
         const data = await api.fetchSchedule(week, groupRef.current);
         setSchedulePairs(data.pairs);
+        setScheduleDayNotices(data.dayNotices || {});
+        setScheduleHolidayDays(data.holidayDays || []);
         setScheduleWeek(week);
       } catch (e) {
         showToast(errText(e), 'error');
@@ -1084,6 +1100,13 @@ export const JournalProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setLessons((prev) => prev.filter((l) => l.id !== id));
       setGrades((prev) => prev.filter((g) => g.lessonId !== id));
     }
+    return ok;
+  };
+
+  const clearLessonGrades = async (id: number): Promise<boolean> => {
+    haptic('medium');
+    const ok = await attempt(() => api.clearLessonGradesApi(id));
+    if (ok) setGrades((prev) => prev.filter((g) => g.lessonId !== id));
     return ok;
   };
 
@@ -1488,12 +1511,25 @@ export const JournalProvider: React.FC<{ children: React.ReactNode }> = ({ child
     subjectId: number,
     minGrade: number,
     minAttendance: number,
-    conditionsText: string
+    conditionsText: string,
+    automatEnabled = true,
+    group?: string,
   ): Promise<boolean> => {
-    const ok = await attempt(() => api.saveRequirement({ subjectId, minGrade, minAttendance, conditionsText }));
+    const ok = await attempt(() =>
+      api.saveRequirement({
+        subjectId,
+        minGrade,
+        minAttendance,
+        conditionsText,
+        automatEnabled,
+        group,
+      }),
+    );
     if (ok) {
       setSubjects((prev) =>
-        prev.map((s) => (s.id === subjectId ? { ...s, minGrade, minAttendance, conditionsText } : s))
+        prev.map((s) =>
+          s.id === subjectId ? { ...s, minGrade, minAttendance, conditionsText, automatEnabled } : s,
+        ),
       );
     }
     return ok;
@@ -1573,6 +1609,8 @@ export const JournalProvider: React.FC<{ children: React.ReactNode }> = ({ child
       lessons,
       grades,
       schedulePairs,
+      scheduleDayNotices,
+      scheduleHolidayDays,
       scheduleMeta,
       scheduleWeek,
       loadScheduleWeek,
@@ -1608,6 +1646,7 @@ export const JournalProvider: React.FC<{ children: React.ReactNode }> = ({ child
       addLesson,
       updateLesson,
       deleteLesson,
+      clearLessonGrades,
       createStudent,
       toggleBlockStudent,
       staffPerms,

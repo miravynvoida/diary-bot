@@ -59,8 +59,17 @@ async def render_main_menu(
     user: User,
     session,
 ) -> None:
-    lessons = lessons_dicts(await get_day_lessons(session, su.today_iso(), user.group_name))
-    status = main_status_html(lessons)
+    from app.core.config import WEEKDAYS_RU
+    from app.services.campus_schedule import is_teacher_bot, teacher_week_schedule
+
+    if is_teacher_bot(user):
+        week = await su.get_current_academic_week(session)
+        data = await teacher_week_schedule(session, user, week)
+        pairs = (data.get("days") or {}).get(WEEKDAYS_RU[su.now().weekday()]) or []
+        status = f"Сегодня пар: <b>{len(pairs)}</b>" if pairs else "Сегодня пар нет"
+    else:
+        lessons = lessons_dicts(await get_day_lessons(session, su.today_iso(), user.group_name))
+        status = main_status_html(lessons)
     role = (user.role or "student").lower()
     is_teacherish = role in ("teacher", "curator")
     is_admin = role in ("admin", "uch_otdel", "director", "founder") or (
@@ -132,6 +141,13 @@ async def cb_noop(call: types.CallbackQuery):
 async def show_grades(event: types.Message | types.CallbackQuery, user: User | None = None):
     if user is None:
         await _guard(event)
+        return
+    from app.services.campus_schedule import is_teacher_bot
+    if is_teacher_bot(user):
+        if isinstance(event, types.CallbackQuery):
+            await event.answer("Оценки — раздел студентов", show_alert=True)
+        else:
+            await event.answer("Оценки доступны студентам.")
         return
     async with AsyncSessionLocal() as session:
         subjects = (await session.execute(select(Subject).where(Subject.group_name.in_(scope_names(user.group_name))).order_by(Subject.id))).scalars().all()
